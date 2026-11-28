@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>競馬CGIゲーム（対戦メイン）</title>
+  <style>
+    body {
+      font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+      background-color: #f4f6f2;
+      color: #222;
+      margin: 20px;
+      line-height: 1.5;
+    }
+    h1, h2 {
+      border-left: 6px solid #1e6b38;
+      padding-left: 10px;
+      margin-top: 24px;
+    }
+    .header-bar {
+      background: #1e6b38;
+      color: #fff;
+      padding: 12px 16px;
+      border-radius: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #fff;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 6px 8px;
+      text-align: left;
+    }
+    th {
+      background: #e6efe8;
+    }
+    .panel {
+      background: #fff;
+      border: 1px solid #d5dcd6;
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-top: 12px;
+    }
+    .log-box {
+      background: #1b221e;
+      color: #e8f5e9;
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    button, select, input[type="text"] {
+      padding: 4px 7px;
+      font-size: 13px;
+    }
+    button {
+      background: #1e6b38;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #155029;
+    }
+    .btn-sub {
+      background: #556b5d;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header-bar">
+    <div>
+      <strong>競馬CGIゲーム（対戦メイン）</strong> ｜ {{ state.clock.label() }}
+    </div>
+    <div>
+      所持金: <strong>{{ "{:,}".format(state.funds) }}円</strong>
+    </div>
+    <form action="{{ url_for('advance_week') }}" method="post" style="margin:0;">
+      <button type="submit">1週進める（10R実行） ▶</button>
+    </form>
+  </div>
+
+  <h2>メッセージ・お知らせ</h2>
+  <div class="log-box">
+    {% for msg in state.messages|reverse %}
+      <div>・{{ msg }}</div>
+    {% endfor %}
+  </div>
+
+  <h2>現役所有馬一覧</h2>
+  <div class="panel">
+    <table>
+      <thead>
+        <tr>
+          <th>馬名</th>
+          <th>性別/年齢</th>
+          <th>成長型</th>
+          <th>クラス</th>
+          <th>得意脚質</th>
+          <th>距離適正</th>
+          <th>能力(速/持/瞬)</th>
+          <th>体力</th>
+          <th>調子</th>
+          <th>戦績(重賞)</th>
+          <th>偶数月メニュー / 操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for h in state.active_horses() %}
+          <tr>
+            <td><strong>{{ h.name }}</strong></td>
+            <td>{{ h.sex }} / {{ h.age }}歳</td>
+            <td>{{ h.growth_type.value }}（{{ h.growth_type.peak_age }}歳峰）</td>
+            <td>{{ h.horse_class }}</td>
+            <td>{{ h.best_style }}</td>
+            <td>{{ h.distance_apt }}m</td>
+            <td>{{ h.speed }} / {{ h.sustain }} / {{ h.burst }}</td>
+            <td>{{ h.stamina_hp }} / {{ h.max_stamina_hp }}</td>
+            <td>{{ h.condition.value }}</td>
+            <td>{{ h.wins }}勝（重賞{{ h.stakes_wins }}勝）</td>
+            <td>
+              <form action="{{ url_for('set_menu_route', horse_id=h.id) }}" method="post" style="display:inline;">
+                <select name="training_menu">
+                  {% for m in menus %}
+                    <option value="{{ m.value }}" {% if h.training_menu == m %}selected{% endif %}>{{ m.value }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-sub">設定</button>
+              </form>
+              <form action="{{ url_for('retire_horse_route', horse_id=h.id) }}" method="post" style="display:inline;">
+                <button type="submit" class="btn-sub">引退</button>
+              </form>
+              <form action="{{ url_for('change_gene_route', horse_id=h.id) }}" method="post" style="display:inline;">
+                <select name="target_rank">
+                  <option value="">ランダム変更</option>
+                  {% for gr in gene_ranks %}
+                    <option value="{{ gr.value }}">{{ gr.value }}指定</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-sub">遺伝変更(500万)</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="11">現役の所有馬がいません。生産画面から仔馬を誕生させましょう。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h2>引退馬一覧（裏パラメータ公開）</h2>
+  <div class="panel">
+    <table>
+      <thead>
+        <tr>
+          <th>馬名</th>
+          <th>性別/年齢</th>
+          <th>成長型</th>
+          <th>距離適正</th>
+          <th>戦績(重賞)</th>
+          <th>ペース適正（裏）</th>
+          <th>レース場適正（裏）</th>
+          <th>引退理由</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for h in state.retired_horses() %}
+          <tr>
+            <td><strong>{{ h.name }}</strong></td>
+            <td>{{ h.sex }} / {{ h.age }}歳</td>
+            <td>{{ h.growth_type.value }}</td>
+            <td>{{ h.distance_apt }}m</td>
+            <td>{{ h.wins }}勝（重賞{{ h.stakes_wins }}勝）</td>
+            <td><strong>{{ h.pace_aptitude.value }}</strong></td>
+            <td><strong>{{ h.venue_aptitude.value }}</strong></td>
+            <td>{{ h.retire_reason }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="8">まだ引退した所有馬はいません。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h2>今週（10R）の出走登録</h2>
+  <div class="panel">
+    <form action="{{ url_for('register_race') }}" method="post">
+      <label>レース:
+        <select name="race_no">
+          {% for c in courses %}
+            <option value="{{ c.race_no }}">
+              {{ c.name }} [{{ c.venue }} / {{ c.race_class }} / {{ c.surface }}{{ c.distance }}m / {{ c.track_condition }}{% if c.is_stakes %} / 重賞{% endif %}]
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>出走馬:
+        <select name="horse_id">
+          {% for h in state.active_horses() %}
+            <option value="{{ h.id }}">{{ h.name }}（{{ h.horse_class }}・{{ h.distance_apt }}m・体力{{ h.stamina_hp }}）</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>騎手:
+        <select name="jockey_id">
+          {% for j in jockey_rows %}
+            <option value="{{ j.id }}">
+              {{ j.name }} [逃{{ j.nige_rank }}/先{{ j.senkou_rank }}/差{{ j.sashi_rank }}/追{{ j.oikomi_rank }}]
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>作戦（9脚質）:
+        <select name="chosen_style">
+          {% for st in styles %}
+            <option value="{{ st }}">{{ st }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <button type="submit">出走登録</button>
+    </form>
+
+    <h3>今週の登録状況</h3>
+    <ul>
+      {% for r_no, r_list in state.week_entries.items() %}
+        {% for ent in r_list %}
+          <li>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</li>
+        {% endfor %}
+      {% else %}
+        <li>まだ出走登録はありません。</li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <h2>生産（繁殖牝馬 × 種牡馬）</h2>
+  <div class="panel">
+    <form action="{{ url_for('breed_route') }}" method="post">
+      <label>繁殖牝馬:
+        <select name="broodmare_id">
+          {% for bm in state.broodmares %}
+            <option value="{{ bm.id }}">{{ bm.name }}（{{ bm.bloodline }} / 得意距離:{{ bm.distance_cat.value }} / 速{{ bm.base_speed }}・持{{ bm.base_sustain }}・瞬{{ bm.base_burst }}）</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>種牡馬:
+        <select name="stallion_id">
+          {% for st in state.stallions %}
+            <option value="{{ st.id }}">{{ st.name }}（種付料 {{ "{:,}".format(st.stud_fee) }}円 / 得意距離:{{ st.distance_cat.value }} / 速{{ st.speed }}・持{{ st.sustain }}・瞬{{ st.burst }}）</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>馬名:
+        <input type="text" name="foal_name" placeholder="未入力なら自動命名" />
+      </label>
+
+      <button type="submit">仔馬を生産する</button>
+    </form>
+  </div>
+
+  <h2>騎手一覧（4脚質ランク・固有スキル）</h2>
+  <div class="panel">
+    <table>
+      <thead>
+        <tr>
+          <th>騎手名</th>
+          <th>逃げ系</th>
+          <th>先行</th>
+          <th>差し</th>
+          <th>追込系</th>
+          <th>特徴・固有スキル</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for j in jockey_rows %}
+          <tr>
+            <td><strong>{{ j.name }}</strong></td>
+            <td>{{ j.nige_rank }} ({{ j.nige_val }})</td>
+            <td>{{ j.senkou_rank }} ({{ j.senkou_val }})</td>
+            <td>{{ j.sashi_rank }} ({{ j.sashi_val }})</td>
+            <td>{{ j.oikomi_rank }} ({{ j.oikomi_val }})</td>
+            <td>{{ j.skill_desc }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if state.last_week_summary %}
+    <h2>直近の進行結果（{{ state.last_week_summary.clock_label }}）</h2>
+    {% for r in state.last_week_summary.race_results %}
+      <div class="panel">
+        <strong>{{ r.course.name }}</strong>（{{ r.course.venue }}・{{ r.course.surface }}{{ r.course.distance }}m・{{ r.pace }}）
+        {% for line in r.commentary %}
+          <div>{{ line }}</div>
+        {% endfor %}
+        <table>
+          <thead>
+            <tr>
+              <th>着順</th>
+              <th>枠</th>
+              <th>馬名</th>
+              <th>所属</th>
+              <th>騎手</th>
+              <th>脚質</th>
+              <th>オッズ</th>
+              <th>賞金</th>
+              <th>備考</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rn in r.runners[:6] %}
+              <tr>
+                <td>{{ rn.rank }}着</td>
+                <td>{{ rn.gate_no }}</td>
+                <td>{{ rn.horse_name }}</td>
+                <td>{{ rn.owner_label }}</td>
+                <td>{{ rn.jockey_name }}</td>
+                <td>{{ rn.chosen_style }}</td>
+                <td>{{ rn.odds }}倍</td>
+                <td>{{ "{:,}".format(rn.prize) }}円</td>
+                <td>{{ (rn.events + rn.triggered_skills)|join(" / ") }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endfor %}
+  {% endif %}
+
+</body>
+</html>
