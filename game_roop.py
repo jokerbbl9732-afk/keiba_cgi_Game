@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+from broodmare import (
+    Broodmare,
+    DistanceCategory,
+    can_enter_broodmare,
+    retire_mare_to_broodmare,
+)
+from jockey import Jockey, create_npc_jockeys
+from race_engine import (
+    Horse,
+    RaceCourse,
+    RaceEntry,
+    RaceResult,
+    process_end_of_month,
+    simulate_race,
+)
+
+
+@dataclass
+class Stallion:
+    """引退後に重賞2勝以上で種牡馬入りしたデータ"""
+    id: str
+    name: str
+    owner_id: int
+    stakes_wins: int
+    speed: float
+    sustain: float
+    burst: float
+    best_style: str
+    distance_cat: DistanceCategory = DistanceCategory.MID
+    bloodline: str = "A系"
+    stud_fee: int = 10_000_000
+
+
+@dataclass
+class GameClock:
+    """1週=10R、1ヶ月=4週(40R)、1年=12ヶ月(48週)"""
+    year: int = 1
+    month: int = 1
+    week_in_month: int = 1
+    total_weeks: int = 1
+
+    def advance_week(self) -> bool:
+        self.total_weeks += 1
+        if self.week_in_month < 4:
+            self.week_in_month += 1
+            return False
+        self.week_in_month = 1
+        if self.month < 12:
+            self.month += 1
+        else:
+            self.month = 1
+            self.year += 1
+        return True
+
+    def label(self) -> str:
+        return f"{self.year}年目 {self.month}月 第{self.week_in_month}週（通算{self.total_weeks}週）"
+
+
+@dataclass
+class WeekSummary:
+    clock_label: str
+    race_results: List[RaceResult] = field(default_factory=list)
+    month_logs: List[str] = field(default_factory=list)
+
+
+def can_enter_stallion(horse: Horse) -> bool:
+    return horse.sex == "牡" and horse.stakes_wins >= 2
+
+
+def retire_horse(
+    horse: Horse,
+    broodmares: List[Broodmare],
+    stallions: List[Stallion],
+    force: bool = False,
+) -> str:
+    if horse.retired:
+        return f"{horse.name} はすでに引退済みです。"
+
+    if not force and not (3 <= horse.age <= 9):
+        return f"{horse.name}（{horse.age}歳）は任意引退の対象年齢（3〜9歳）ではありません。"
+
+    horse.retired = True
+    horse.retire_reason = "9歳終了による強制引退" if force else "馬主判断による引退"
+    messages = [
+        f"【引退】{horse.name}（{horse.retire_reason}）",
+        horse.hidden_profile_summary(),
+    ]
+
+    if horse.owner_id is not None:
+        if horse.sex == "牡" and can_enter_stallion(horse):
+            bonus = 1.0 + min(0.15, horse.stakes_wins * 0.025)
+            dist_cat = (
+                DistanceCategory.SHORT if horse.distance_apt <= 1200
+                else DistanceCategory.SHORT_MID if horse.distance_apt <= 1550
+                else DistanceCategory.MID if horse.distance_apt <= 1900
+                else DistanceCategory.MID_LONG if horse.distance_apt <= 2150
+                else DistanceCategory.LONG
+            )
+            stallion = Stallion(
+                id=f"st_{horse.id}",
+                name=horse.name,
+                owner_id=horse.owner_id,
+                stakes_wins=horse.stakes_wins,
+                speed=round(min(95.0, horse.speed * bonus), 1),
+                sustain=round(min(95.0, horse.sustain * bonus), 1),
+                burst=round(min(95.0, horse.burst * bonus), 1),
+                best_style=horse.best_style,
+                distance_cat=dist_cat,
+                bloodline="A系",
+            )
+            stallions.append(stallion)
+            messages.append(f"  → 重賞{horse.stakes_wins}勝の実績で【種牡馬入り】しました！")
+
+        elif horse.sex == "牝" and can_enter_broodmare(horse.wins):
+            bm = retire_mare_to_broodmare(
+                horse_id=horse.id,
+                horse_name=horse.name,
+                horse_sex=horse.sex,
+                total_wins=horse.wins,
+                stakes_wins=horse.stakes_wins,
+                speed=horse.speed,
+                sustain=horse.sustain,
+                burst=horse.burst,
+                best_style=horse.best_style,
+                distance_apt=horse.distance_apt,
+                bloodline="A系",
+                owner_id=horse.owner_id,
+            )
+            if bm is not None:
+                broodmares.append(bm)
+                messages.append(
+                    f"  → {horse.wins}勝（重賞{horse.stakes_wins}勝）の実績で【繁殖牝馬入り】しました！"
+                )
+
+    return "\n".join(messages)
+
+
+def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCourse]:
+    """1週（10R）分のレース番組を生成（800〜2400m・A場/B場・3歳上半期Bクラスなし）"""
+    is_early_3yo_season = month <= 6
+    distance_by_race = {
+        1: 1000,
+        2: 1400,
+        3: 2400,
+        4: 1200,
+        5: 1600,
+        6: 2000,
+        7: 2200,
+        8: 1800,
+        9: 1400,
+        10: 2400,
+    }
+    courses: List[RaceCourse] = []
+
+    for r_no in range(1, 11):
+        venue = "A場" if r_no % 2 == 1 else "B場"
+        if r_no <= 3:
+            r_class = "新馬・未勝利"
+            is_stakes = False
+            age_limit = "2歳" if month >= 6 else "3歳"
+            prize = 8_000_000
+            name = f"第{r_no}R 新馬・未勝利戦"
+        elif r_no <= 8:
+            if is_early_3yo_season:
+                r_class = "Aクラス"
+                age_limit = "3歳上半期限定" if r_no == 8 else None
+            else:
+                r_class = "Bクラス" if r_no <= 6 else "Aクラス"
+                age_limit = None
+            is_stakes = False
+            prize = 16_000_000 if r_class == "Aクラス" else 11_000_000
+            name = f"第{r_no}R {r_class}戦"
+        else:
+            r_class = "Aクラス"
+            is_stakes = True
+            age_limit = "3歳" if (is_early_3yo_season and r_no == 9) else None
+            prize = 35_000_000
+            name = f"第{r_no}R {month}月{week_in_month}週重賞"
+
+        surface = "ダート" if r_no in (2, 5) else "芝"
+        courses.append(
+            RaceCourse(
+                race_no=r_no,
+                name=name,
+                race_class=r_class,
+                distance=distance_by_race[r_no],
+                venue=venue,
+                surface=surface,
+                track_condition="良",
+                is_stakes=is_stakes,
+                age_limit=age_limit,
+                prize_1st=prize,
+            )
+        )
+
+    return courses
+
+
+def run_one_week(
+    clock: GameClock,
+    horses: List[Horse],
+    entries_by_race_no: Dict[int, List[RaceEntry]],
+    broodmares: List[Broodmare],
+    stallions: List[Stallion],
+    npc_jockeys: Optional[List[Jockey]] = None,
+) -> WeekSummary:
+    if npc_jockeys is None:
+        npc_jockeys = create_npc_jockeys()
+
+    current_label = clock.label()
+    courses = create_default_week_courses(clock.month, clock.week_in_month)
+
+    jockey_weekly_rides: Dict[str, int] = {}
+    registered_horse_ids = set()
+    for r_entries in entries_by_race_no.values():
+        for ent in r_entries:
+            jockey_weekly_rides[ent.jockey.id] = jockey_weekly_rides.get(ent.jockey.id, 0) + 1
+            registered_horse_ids.add(ent.horse.id)
+
+    race_results: List[RaceResult] = []
+    for course in courses:
+        p_entries = entries_by_race_no.get(course.race_no, [])
+        res = simulate_race(
+            course=course,
+            player_entries=p_entries,
+            current_week=clock.total_weeks,
+            current_month=clock.month,
+            jockey_weekly_rides=jockey_weekly_rides,
+            npc_jockeys=npc_jockeys,
+        )
+        race_results.append(res)
+
+    for h in horses:
+        if not h.is_npc and not h.retired and h.id not in registered_horse_ids:
+            h.rest_at_farm(weeks=1)
+
+    finished_month = clock.month
+    month_changed = clock.advance_week()
+
+    month_logs: List[str] = []
+    if month_changed:
+        month_logs = process_end_of_month(horses, finished_month)
+        for h in horses:
+            if h.retired and h.retire_reason == "9歳終了による強制引退":
+                msg = retire_horse(h, broodmares, stallions, force=True)
+                month_logs.append(msg)
+
+    return WeekSummary(
+        clock_label=current_label,
+        race_results=race_results,
+        month_logs=month_logs,
+    )
+
+
+def run_one_month(
+    clock: GameClock,
+    horses: List[Horse],
+    entries_schedule: Dict[int, Dict[int, List[RaceEntry]]],
+    broodmares: List[Broodmare],
+    stallions: List[Stallion],
+    npc_jockeys: Optional[List[Jockey]] = None,
+) -> List[WeekSummary]:
+    summaries: List[WeekSummary] = []
+    for _ in range(4):
+        week_entries = entries_schedule.get(clock.week_in_month, {})
+        summary = run_one_week(
+            clock=clock,
+            horses=horses,
+            entries_by_race_no=week_entries,
+            broodmares=broodmares,
+            stallions=stallions,
+            npc_jockeys=npc_jockeys,
+        )
+        summaries.append(summary)
+    return summaries
