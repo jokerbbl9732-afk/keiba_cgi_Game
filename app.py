@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import uuid
+from typing import Dict, List, Optional
+
+from flask import Flask, redirect, render_template, request, url_for
+
+from broodmare import (
+    Broodmare,
+    DistanceCategory,
+    GeneRank,
+    breed_foal,
+    change_gene_rank,
+    create_starter_broodmares,
+    select_initial_setup,
+)
+from game_loop import (
+    GameClock,
+    Stallion,
+    WeekSummary,
+    create_default_week_courses,
+    retire_horse,
+    run_one_week,
+)
+from jockey import Condition, Jockey, create_npc_jockeys, value_to_rank
+from race_engine import ALL_STYLES, EvenMonthMenu, Horse, RaceEntry
+
+app = Flask(__name__)
+
+
+class GameState:
+    def __init__(self) -> None:
+        self.owner_id: int = 1
+        self.clock = GameClock(year=1, month=1, week_in_month=1, total_weeks=1)
+        self.npc_jockeys: List[Jockey] = create_npc_jockeys()
+        self.player_jockey = Jockey(
+            id="pj_1",
+            name="自厩舎騎手",
+            is_npc=False,
+            owner_id=self.owner_id,
+            nige=65.0,
+            senkou=65.0,
+            sashi=62.0,
+            oikomi=60.0,
+        )
+
+        starters = create_starter_broodmares()
+        funds, starter_bm = select_initial_setup(starters[1])
+        self.funds: int = funds
+        self.broodmares: List[Broodmare] = [starter_bm] if starter_bm else []
+        self.stallions: List[Stallion] = [
+            Stallion(
+                id="sire_base_1",
+                name="ベース種牡馬キング",
+                owner_id=0,
+                stakes_wins=2,
+                speed=78.0,
+                sustain=75.0,
+                burst=74.0,
+                best_style="先行",
+                distance_cat=DistanceCategory.MID,
+                bloodline="B系",
+                stud_fee=5_000_000,
+            )
+        ]
+
+        self.horses: List[Horse] = [
+            Horse(
+                id="h_init_1",
+                name="ファーストランナー",
+                owner_id=self.owner_id,
+                is_npc=False,
+                sex="牡",
+                age=3,
+                horse_class="新馬・未勝利",
+                best_style="先行",
+                distance_apt=1800,
+                speed=74.0,
+                sustain=70.0,
+                burst=68.0,
+            )
+        ]
+
+        self.week_entries: Dict[int, List[RaceEntry]] = {}
+        self.last_week_summary: Optional[WeekSummary] = None
+        self.messages: List[str] = ["1億円からスタートし、繁殖牝馬（3,000万円）を確保しました。"]
+
+    def active_horses(self) -> List[Horse]:
+        return [h for h in self.horses if not h.is_npc and not h.retired]
+
+    def retired_horses(self) -> List[Horse]:
+        return [h for h in self.horses if not h.is_npc and h.retired]
+
+    def available_jockeys(self) -> List[Jockey]:
+        return [self.player_jockey] + self.npc_jockeys
+
+    def find_horse(self, horse_id: str) -> Optional[Horse]:
+        return next((h for h in self.horses if h.id == horse_id), None)
+
+    def find_jockey(self, jockey_id: str) -> Optional[Jockey]:
+        return next((j for j in self.available_jockeys() if j.id == jockey_id), None)
+
+    def find_broodmare(self, bm_id: str) -> Optional[Broodmare]:
+        return next((b for b in self.broodmares if b.id == bm_id), None)
+
+    def find_stallion(self, st_id: str) -> Optional[Stallion]:
+        return next((s for s in self.stallions if s.id == st_id), None)
+
+
+STATE = GameState()
+
+
+@app.route("/")
+def index():
+    courses = create_default_week_courses(STATE.clock.month, STATE.clock.week_in_month)
+    jockey_rows = [
+        {
+            "id": j.id,
+            "name": j.name,
+            "is_npc": j.is_npc,
+            "nige_rank": value_to_rank(j.nige),
+            "nige_val": j.nige,
+            "senkou_rank": value_to_rank(j.senkou),
+            "senkou_val": j.senkou,
+            "sashi_rank": value_to_rank(j.sashi),
+            "sashi_val": j.sashi,
+            "oikomi_rank": value_to_rank(j.oikomi),
+            "oikomi_val": j.oikomi,
+            "skill_desc": j.skill_desc or ("自馬騎乗で4脚質が成長" if not j.is_npc else ""),
+        }
+        for j in STATE.available_jockeys()
+    ]
+
+    return render_template(
+        "index.html",
+        state=STATE,
+        courses=courses,
+        styles=ALL_STYLES,
+        menus=list(EvenMonthMenu),
+        gene_ranks=list(GeneRank),
+        jockey_rows=jockey_rows,
+    )
+
+
+@app.route("/register_race", methods=["POST"])
+def register_race():
+    race_no = int(request.form["race_no"])
+    horse_id = request.form["horse_id"]
+    jockey_id = request.form["jockey_id"]
+    chosen_style = request.form["chosen_style"]
+
+    horse = STATE.find_horse(horse_id)
+    jockey = STATE.find_jockey(jockey_id)
+    if horse and not horse.retired and jockey and chosen_style in ALL_STYLES:
+        entry = RaceEntry(
+            horse=horse,
+            jockey=jockey,
+            chosen_style=chosen_style,
+        )
+        STATE.week_entries.setdefault(race_no, []).append(entry)
+        STATE.messages.append(
+            f"第{race_no}Rに {horse.name}（騎手:{jockey.name} / 脚質:{chosen_style}）を登録しました。"
+        )
+    return redirect(url_for("index"))
+
+
+@app.route("/advance_week", methods=["POST"])
+def advance_week():
+    summary = run_one_week(
+        clock=STATE.clock,
+        horses=STATE.horses,
+        entries_by_race_no=STATE.week_entries,
+        broodmares=STATE.broodmares,
+        stallions=STATE.stallions,
+        npc_jockeys=STATE.npc_jockeys,
+    )
+    STATE.last_week_summary = summary
+    STATE.week_entries = {}
+
+    earned = 0
+    for r in summary.race_results:
+        for runner in r.runners:
+            if runner.owner_label == f"馬主#{STATE.owner_id}" and runner.prize > 0:
+                earned += runner.prize
+    if earned > 0:
+        STATE.funds += earned
+        STATE.messages.append(f"今週のレースで賞金 {earned:,}円 を獲得しました！")
+
+    if summary.month_logs:
+        STATE.messages.extend(summary.month_logs)
+
+    return redirect(url_for("index"))
+
+
+@app.route("/set_menu/<horse_id>", methods=["POST"])
+def set_menu_route(horse_id: str):
+    horse = STATE.find_horse(horse_id)
+    menu_val = request.form.get("training_menu", "")
+    if horse:
+        horse.training_menu = EvenMonthMenu(menu_val)
+        STATE.messages.append(f"{horse.name} の偶数月メニューを「{horse.training_menu.value}」に設定しました。")
+    return redirect(url_for("index"))
+
+
+@app.route("/retire_horse/<horse_id>", methods=["POST"])
+def retire_horse_route(horse_id: str):
+    horse = STATE.find_horse(horse_id)
+    if horse:
+        msg = retire_horse(horse, STATE.broodmares, STATE.stallions, force=False)
+        STATE.messages.append(msg)
+    return redirect(url_for("index"))
+
+
+@app.route("/breed", methods=["POST"])
+def breed_route():
+    bm_id = request.form["broodmare_id"]
+    st_id = request.form["stallion_id"]
+    foal_name = request.form.get("foal_name", "").strip() or f"仔馬_{uuid.uuid4().hex[:4]}"
+
+    dam = STATE.find_broodmare(bm_id)
+    sire = STATE.find_stallion(st_id)
+    if dam and sire:
+        if STATE.funds < sire.stud_fee:
+            STATE.messages.append("種付け料の資金が不足しています。")
+            return redirect(url_for("index"))
+
+        STATE.funds -= sire.stud_fee
+        foal = breed_foal(
+            dam=dam,
+            sire_id=sire.id,
+            sire_name=sire.name,
+            sire_bloodline=sire.bloodline,
+            sire_speed=sire.speed,
+            sire_sustain=sire.sustain,
+            sire_burst=sire.burst,
+            sire_distance_cat=sire.distance_cat,
+            sire_stakes_wins=sire.stakes_wins,
+            foal_name=foal_name,
+        )
+        new_horse = Horse(
+            id=f"h_{uuid.uuid4().hex[:8]}",
+            name=foal.name,
+            owner_id=STATE.owner_id,
+            is_npc=False,
+            sex=foal.sex,
+            age=foal.age,
+            horse_class="新馬・未勝利",
+            best_style=foal.best_style,
+            distance_apt=foal.distance_apt,
+            speed=foal.speed,
+            sustain=foal.sustain,
+            burst=foal.burst,
+            growth_type=foal.growth_type,
+            condition=Condition.NORMAL,
+        )
+        STATE.horses.append(new_horse)
+        STATE.messages.append(
+            f"新馬「{new_horse.name}」（{new_horse.sex}/{new_horse.age}歳/成長:{foal.growth_type.value}/"
+            f"距離:{foal.distance_apt}m/遺伝:{foal.gene_rank.value}/適性:{new_horse.best_style}）が誕生！"
+        )
+
+    return redirect(url_for("index"))
+
+
+@app.route("/change_gene/<horse_id>", methods=["POST"])
+def change_gene_route(horse_id: str):
+    horse = STATE.find_horse(horse_id)
+    target_val = request.form.get("target_rank", "")
+    cost = 5_000_000
+    if horse:
+        try:
+            target_rank = GeneRank(target_val) if target_val else None
+            STATE.funds, new_rank = change_gene_rank(STATE.funds, cost=cost, target_rank=target_rank)
+            STATE.messages.append(
+                f"{horse.name} の遺伝ランクを {new_rank.value} に変更しました（-{cost:,}円）。"
+            )
+        except ValueError as e:
+            STATE.messages.append(str(e))
+    return redirect(url_for("index"))
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
