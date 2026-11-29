@@ -418,11 +418,14 @@ def _pace_aptitude_modifier(apt: PaceAptitude, pace: str) -> float:
 
 def _venue_aptitude_modifier(apt: VenueAptitude, venue: str) -> float:
     v = apt.score_val
-    if venue == "A場":
-        return 1.0 + v * 0.04
-    if venue == "B場":
-        return 1.0 - v * 0.04
-    return 1.0
+    # 例：venue_aptitude の判定部分
+if "A場" in course.venue:
+    # A場（園田）得意馬の補正
+    ...
+elif "B場" in course.venue:
+    # B場（姫路）得意馬の補正
+    ...
+
 
 
 def _apply_class_promotion_on_win(horse: Horse) -> Optional[str]:
