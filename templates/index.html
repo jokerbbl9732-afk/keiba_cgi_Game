@@ -192,19 +192,18 @@
       </tbody>
     </table>
   </div>
-
   <h2>今週（10R）の出走登録</h2>
   <div class="panel">
-    <form action="{{ url_for('register_race') }}" method="post">
-      <label>レース:
-        <select name="race_no">
-          {% for c in courses %}
-            <option value="{{ c.race_no }}">
-              {{ c.name }} [{{ c.venue }} / {{ c.race_class }} / {{ c.surface }}{{ c.distance }}m / {{ c.track_condition }}{% if c.is_stakes %} / 重賞{% endif %}]
-            </option>
+    <form action="{{ url_for('set_ride_priority_route') }}" method="post" style="margin-bottom: 10px;">
+      <label><strong>騎乗順（同レースで騎手競合時の優先ルール）：</strong>
+        <select name="ride_priority">
+          {% for pm in priority_modes %}
+            <option value="{{ pm.value }}" {% if state.ride_priority == pm %}selected{% endif %}>{{ pm.value }}順</option>
           {% endfor %}
         </select>
       </label>
+      <button type="submit" class="btn-sub">ルール変更</button>
+    </form>
 
       <label>出走馬:
         <select name="horse_id">
