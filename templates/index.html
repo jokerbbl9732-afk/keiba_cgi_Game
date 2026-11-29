@@ -192,9 +192,9 @@
       </tbody>
     </table>
   </div>
-  <h2>今週（10R）の出走登録</h2>
+   <h2>今週（10R）の出走登録</h2>
   <div class="panel">
-    <form action="{{ url_for('set_ride_priority_route') }}" method="post" style="margin-bottom: 10px;">
+    <form action="{{ url_for('set_ride_priority_route') }}" method="post" style="margin-bottom: 12px;">
       <label><strong>騎乗順（同レースで騎手競合時の優先ルール）：</strong>
         <select name="ride_priority">
           {% for pm in priority_modes %}
@@ -205,13 +205,59 @@
       <button type="submit" class="btn-sub">ルール変更</button>
     </form>
 
+    <form action="{{ url_for('register_race') }}" method="post" style="display: flex; flex-direction: column; gap: 8px;">
+      <label>レース:
+        <select name="race_no" style="max-width: 100%;">
+          {% for c in courses %}
+            <option value="{{ c.race_no }}">
+              {{ c.name }} [{{ c.venue }} / {{ c.race_class }} / {{ c.surface }}{{ c.distance }}m / {{ c.track_condition }}{% if c.is_stakes %} / 重賞{% endif %}]
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+
       <label>出走馬:
-        <select name="horse_id">
+        <select name="horse_id" style="max-width: 100%;">
           {% for h in state.active_horses() %}
             <option value="{{ h.id }}">{{ h.name }}（{{ h.horse_class }}・{{ h.distance_apt }}m・体力{{ h.stamina_hp }}）</option>
           {% endfor %}
         </select>
       </label>
+
+      <label>騎手:
+        <select name="jockey_id" style="max-width: 100%;">
+          {% for j in jockey_rows %}
+            <option value="{{ j.id }}">
+              {{ j.name }} [逃{{ j.nige_rank }}/先{{ j.senkou_rank }}/差{{ j.sashi_rank }}/追{{ j.oikomi_rank }}]
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>作戦（9脚質）:
+        <select name="chosen_style" style="max-width: 100%;">
+          {% for st in styles %}
+            <option value="{{ st }}">{{ st }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div>
+        <button type="submit">出走登録</button>
+      </div>
+    </form>
+
+    <h3>今週の登録状況</h3>
+    <ul>
+      {% for r_no, r_list in state.week_entries.items() %}
+        {% for ent in r_list %}
+          <li>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</li>
+        {% endfor %}
+      {% else %}
+        <li>まだ出走登録はありません。</li>
+      {% endfor %}
+    </ul>
+  </div>
 
       <label>騎手:
         <select name="jockey_id">
