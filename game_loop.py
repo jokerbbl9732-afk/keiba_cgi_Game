@@ -66,8 +66,21 @@ class GameClock:
             self.year += 1
         return True
 
+    def next_week_info(self) -> Tuple[int, int, int, int]:
+        """来週の (year, month, week_in_month, total_weeks) を計算"""
+        next_total = self.total_weeks + 1
+        if self.week_in_month < 4:
+            return self.year, self.month, self.week_in_month + 1, next_total
+        if self.month < 12:
+            return self.year, self.month + 1, 1, next_total
+        return self.year + 1, 1, 1, next_total
+
     def label(self) -> str:
         return f"{self.year}年目 {self.month}月 第{self.week_in_month}週（通算{self.total_weeks}週）"
+
+    def next_week_label(self) -> str:
+        ny, nm, nw, nt = self.next_week_info()
+        return f"{ny}年目 {nm}月 第{nw}週（通算{nt}週）"
 
 
 @dataclass
@@ -210,15 +223,42 @@ def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCour
     return courses
 
 
+def is_horse_registered_in_week(
+    entries_by_week: Dict[int, Dict[int, List[RaceEntry]]],
+    target_week: int,
+    horse_id: str,
+) -> bool:
+    week_map = entries_by_week.get(target_week, {})
+    for r_entries in week_map.values():
+        for ent in r_entries:
+            if ent.horse.id == horse_id:
+                return True
+    return False
+
+
+def check_consecutive_week_warning(
+    entries_by_week: Dict[int, Dict[int, List[RaceEntry]]],
+    target_week: int,
+    horse: Horse,
+) -> Optional[str]:
+    """前週または翌週に同じ馬が登録されている場合の連闘警告文を返す"""
+    prev_reg = is_horse_registered_in_week(entries_by_week, target_week - 1, horse.id)
+    next_reg = is_horse_registered_in_week(entries_by_week, target_week + 1, horse.id)
+    if prev_reg or next_reg:
+        return (
+            f"【連闘警告】{horse.name} は連続週での出走登録になります！"
+            f"連闘時は消費体力が大きく増えるためご注意ください（登録は完了しています）。"
+        )
+    return None
+
+
 def resolve_jockey_conflicts(
     race_no: int,
     entries: List[RaceEntry],
     priority_mode: RidePriorityMode,
     npc_jockeys: List[Jockey],
 ) -> Tuple[List[RaceEntry], List[str]]:
-    """
-    同一レース内で同じ騎手への登録が重複した際、騎乗順（先着／賞金／能力）で優先馬を決定する。
-    """
+    """同一レース内で同じ騎手への登録が重複した際、騎乗順（先着／賞金／能力）で優先馬を決定する。"""
     if len(entries) <= 1:
         return entries, []
 
@@ -234,7 +274,6 @@ def resolve_jockey_conflicts(
             )
         )
     else:
-        # 先着順
         indexed.sort(key=lambda pair: pair[0])
 
     used_jockey_ids = set()
@@ -254,7 +293,6 @@ def resolve_jockey_conflicts(
                 f"「{old_name}」競合のため「{fallback.name}」へ乗り替わり"
             )
 
-    # 表示順は元の登録順に戻す
     indexed.sort(key=lambda pair: pair[0])
     return [pair[1] for pair in indexed], logs
 
@@ -321,28 +359,3 @@ def run_one_week(
         race_results=race_results,
         month_logs=month_logs,
     )
-
-
-def run_one_month(
-    clock: GameClock,
-    horses: List[Horse],
-    entries_schedule: Dict[int, Dict[int, List[RaceEntry]]],
-    broodmares: List[Broodmare],
-    stallions: List[Stallion],
-    npc_jockeys: Optional[List[Jockey]] = None,
-    ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME,
-) -> List[WeekSummary]:
-    summaries: List[WeekSummary] = []
-    for _ in range(4):
-        week_entries = entries_schedule.get(clock.week_in_month, {})
-        summary = run_one_week(
-            clock=clock,
-            horses=horses,
-            entries_by_race_no=week_entries,
-            broodmares=broodmares,
-            stallions=stallions,
-            npc_jockeys=npc_jockeys,
-            ride_priority=ride_priority,
-        )
-        summaries.append(summary)
-    return summaries
