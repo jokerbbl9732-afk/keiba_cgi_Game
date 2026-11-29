@@ -2,19 +2,25 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>競馬CGIゲーム（対戦メイン）</title>
   <style>
     body {
       font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
       background-color: #f4f6f2;
       color: #222;
-      margin: 20px;
+      margin: 16px;
       line-height: 1.5;
     }
-    h1, h2 {
+    h1, h2, h3 {
       border-left: 6px solid #1e6b38;
       padding-left: 10px;
-      margin-top: 24px;
+      margin-top: 22px;
+    }
+    h3 {
+      border-left-width: 4px;
+      font-size: 15px;
+      margin-top: 14px;
     }
     .header-bar {
       background: #1e6b38;
@@ -47,7 +53,8 @@
       border: 1px solid #d5dcd6;
       border-radius: 6px;
       padding: 12px 16px;
-      margin-top: 12px;
+      margin-top: 10px;
+      overflow-x: auto;
     }
     .log-box {
       background: #1b221e;
@@ -58,9 +65,14 @@
       max-height: 200px;
       overflow-y: auto;
     }
+    .warn-text {
+      color: #b71c1c;
+      font-weight: bold;
+    }
     button, select, input[type="text"] {
-      padding: 4px 7px;
+      padding: 5px 8px;
       font-size: 13px;
+      max-width: 100%;
     }
     button {
       background: #1e6b38;
@@ -74,6 +86,51 @@
     }
     .btn-sub {
       background: #556b5d;
+    }
+    .btn-play {
+      background: #1565c0;
+      margin-left: 8px;
+    }
+    .btn-play:hover {
+      background: #0d47a1;
+    }
+    .form-col {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #race-player-box {
+      display: none;
+      background: #102016;
+      color: #fff;
+      border-radius: 8px;
+      padding: 14px;
+      margin-top: 14px;
+      border: 2px solid #2e7d32;
+    }
+    #race-canvas {
+      width: 100%;
+      max-width: 760px;
+      height: auto;
+      display: block;
+      margin: 10px auto;
+      background: #2e7d32;
+      border-radius: 6px;
+      border: 2px solid #a5d6a7;
+    }
+    .live-ticker {
+      background: #1b3324;
+      padding: 8px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+    .reg-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
     }
   </style>
 </head>
@@ -94,7 +151,7 @@
   <h2>メッセージ・お知らせ</h2>
   <div class="log-box">
     {% for msg in state.messages|reverse %}
-      <div>・{{ msg }}</div>
+      <div class="{% if '連闘警告' in msg %}warn-text{% endif %}">・{{ msg }}</div>
     {% endfor %}
   </div>
 
@@ -192,7 +249,8 @@
       </tbody>
     </table>
   </div>
-   <h2>今週（10R）の出走登録</h2>
+
+  <h2>出走登録（2週間分：今週＋来週）</h2>
   <div class="panel">
     <form action="{{ url_for('set_ride_priority_route') }}" method="post" style="margin-bottom: 12px;">
       <label><strong>騎乗順（同レースで騎手競合時の優先ルール）：</strong>
@@ -205,10 +263,17 @@
       <button type="submit" class="btn-sub">ルール変更</button>
     </form>
 
-    <form action="{{ url_for('register_race') }}" method="post" style="display: flex; flex-direction: column; gap: 8px;">
+    <form action="{{ url_for('register_race') }}" method="post" class="form-col">
+      <label>登録対象週:
+        <select name="target_week" id="target-week-select" onchange="updateCourseOptions()">
+          <option value="{{ cur_week }}">今週：{{ state.clock.label() }}</option>
+          <option value="{{ next_week_total }}">来週：{{ next_week_label }}</option>
+        </select>
+      </label>
+
       <label>レース:
-        <select name="race_no" style="max-width: 100%;">
-          {% for c in courses %}
+        <select name="race_no" id="race-no-select">
+          {% for c in this_week_courses %}
             <option value="{{ c.race_no }}">
               {{ c.name }} [{{ c.venue }} / {{ c.race_class }} / {{ c.surface }}{{ c.distance }}m / {{ c.track_condition }}{% if c.is_stakes %} / 重賞{% endif %}]
             </option>
@@ -217,47 +282,12 @@
       </label>
 
       <label>出走馬:
-        <select name="horse_id" style="max-width: 100%;">
+        <select name="horse_id">
           {% for h in state.active_horses() %}
             <option value="{{ h.id }}">{{ h.name }}（{{ h.horse_class }}・{{ h.distance_apt }}m・体力{{ h.stamina_hp }}）</option>
           {% endfor %}
         </select>
       </label>
-
-      <label>騎手:
-        <select name="jockey_id" style="max-width: 100%;">
-          {% for j in jockey_rows %}
-            <option value="{{ j.id }}">
-              {{ j.name }} [逃{{ j.nige_rank }}/先{{ j.senkou_rank }}/差{{ j.sashi_rank }}/追{{ j.oikomi_rank }}]
-            </option>
-          {% endfor %}
-        </select>
-      </label>
-
-      <label>作戦（9脚質）:
-        <select name="chosen_style" style="max-width: 100%;">
-          {% for st in styles %}
-            <option value="{{ st }}">{{ st }}</option>
-          {% endfor %}
-        </select>
-      </label>
-
-      <div>
-        <button type="submit">出走登録</button>
-      </div>
-    </form>
-
-    <h3>今週の登録状況</h3>
-    <ul>
-      {% for r_no, r_list in state.week_entries.items() %}
-        {% for ent in r_list %}
-          <li>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</li>
-        {% endfor %}
-      {% else %}
-        <li>まだ出走登録はありません。</li>
-      {% endfor %}
-    </ul>
-  </div>
 
       <label>騎手:
         <select name="jockey_id">
@@ -277,19 +307,50 @@
         </select>
       </label>
 
-      <button type="submit">出走登録</button>
+      <div>
+        <button type="submit">出走登録</button>
+      </div>
     </form>
 
-    <h3>今週の登録状況</h3>
-    <ul>
-      {% for r_no, r_list in state.week_entries.items() %}
-        {% for ent in r_list %}
-          <li>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</li>
-        {% endfor %}
-      {% else %}
-        <li>まだ出走登録はありません。</li>
+    <h3>今週（{{ state.clock.label() }}）の登録状況</h3>
+    {% set has_this = namespace(flag=false) %}
+    {% for r_no, r_list in this_week_entries.items() %}
+      {% for ent in r_list %}
+        {% set has_this.flag = true %}
+        <div class="reg-item">
+          <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
+          <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
+            <input type="hidden" name="target_week" value="{{ cur_week }}" />
+            <input type="hidden" name="race_no" value="{{ r_no }}" />
+            <input type="hidden" name="idx" value="{{ loop.index0 }}" />
+            <button type="submit" class="btn-sub">取消</button>
+          </form>
+        </div>
       {% endfor %}
-    </ul>
+    {% endfor %}
+    {% if not has_this.flag %}
+      <div>まだ今週の出走登録はありません。</div>
+    {% endif %}
+
+    <h3>来週（{{ next_week_label }}）の予約登録状況</h3>
+    {% set has_next = namespace(flag=false) %}
+    {% for r_no, r_list in next_week_entries.items() %}
+      {% for ent in r_list %}
+        {% set has_next.flag = true %}
+        <div class="reg-item">
+          <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
+          <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
+            <input type="hidden" name="target_week" value="{{ next_week_total }}" />
+            <input type="hidden" name="race_no" value="{{ r_no }}" />
+            <input type="hidden" name="idx" value="{{ loop.index0 }}" />
+            <button type="submit" class="btn-sub">取消</button>
+          </form>
+        </div>
+      {% endfor %}
+    {% endfor %}
+    {% if not has_next.flag %}
+      <div>まだ来週の予約登録はありません。</div>
+    {% endif %}
   </div>
 
   <h2>生産（繁殖牝馬 × 種牡馬）</h2>
@@ -398,9 +459,23 @@
 
   {% if state.last_week_summary %}
     <h2>直近の進行結果（{{ state.last_week_summary.clock_label }}）</h2>
+
+    <div id="race-player-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong id="player-title">レース再生</strong>
+        <button type="button" class="btn-sub" onclick="closePlayer()">閉じる</button>
+      </div>
+      <canvas id="race-canvas" width="760" height="340"></canvas>
+      <div class="live-ticker" id="player-ticker">再生ボタンを押してください。</div>
+    </div>
+
     {% for r in state.last_week_summary.race_results %}
       <div class="panel">
-        <strong>{{ r.course.name }}</strong>（{{ r.course.venue }}・{{ r.course.surface }}{{ r.course.distance }}m・{{ r.pace }}）
+        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+          <strong>{{ r.course.name }}</strong>
+          <span>（{{ r.course.venue }}・{{ r.course.surface }}{{ r.course.distance }}m・{{ r.pace }}）</span>
+          <button type="button" class="btn-play" onclick="playRace({{ r.course.race_no }})">▶ レース再生</button>
+        </div>
         {% for line in r.commentary %}
           <div>{{ line }}</div>
         {% endfor %}
@@ -437,6 +512,172 @@
       </div>
     {% endfor %}
   {% endif %}
+
+  <script>
+    const THIS_WEEK_COURSES = [
+      {% for c in this_week_courses %}
+        {race_no: {{ c.race_no }}, label: {{ (c.name ~ " [" ~ c.venue ~ " / " ~ c.race_class ~ " / " ~ c.surface ~ c.distance ~ "m / " ~ c.track_condition ~ (" / 重賞" if c.is_stakes else "") ~ "]")|tojson }}},
+      {% endfor %}
+    ];
+    const NEXT_WEEK_COURSES = [
+      {% for c in next_week_courses %}
+        {race_no: {{ c.race_no }}, label: {{ (c.name ~ " [" ~ c.venue ~ " / " ~ c.race_class ~ " / " ~ c.surface ~ c.distance ~ "m / " ~ c.track_condition ~ (" / 重賞" if c.is_stakes else "") ~ "]")|tojson }}},
+      {% endfor %}
+    ];
+    const CUR_WEEK = {{ cur_week }};
+
+    function updateCourseOptions() {
+      const selWeek = document.getElementById("target-week-select");
+      const selRace = document.getElementById("race-no-select");
+      if (!selWeek || !selRace) return;
+      const list = Number(selWeek.value) === CUR_WEEK ? THIS_WEEK_COURSES : NEXT_WEEK_COURSES;
+      const prevVal = selRace.value;
+      selRace.innerHTML = "";
+      for (const item of list) {
+        const opt = document.createElement("option");
+        opt.value = item.race_no;
+        opt.textContent = item.label;
+        selRace.appendChild(opt);
+      }
+      if (prevVal) selRace.value = prevVal;
+    }
+
+    const RACES_DATA = {{ races_json|safe }};
+    let animId = null;
+
+    const GATE_COLORS = {
+      1: "#ffffff", 2: "#222222", 3: "#e53935", 4: "#1e88e5",
+      5: "#fdd835", 6: "#43a047", 7: "#fb8c00", 8: "#ec407a",
+      9: "#8e24aa", 10: "#00acc1", 11: "#a1887f", 12: "#90a4ae"
+    };
+
+    function styleBasePos(style, t) {
+      // t: 0.0(スタート) -> 1.0(ゴール)
+      const earlyMap = {
+        "大逃げ": 0.22, "逃げ": 0.14, "逃先行": 0.09, "先行": 0.05,
+        "好位": 0.01, "中団": -0.04, "差し": -0.09, "まくり": -0.08, "直勝負": -0.11
+      };
+      const lateMap = {
+        "大逃げ": -0.05, "逃げ": -0.02, "逃先行": 0.01, "先行": 0.02,
+        "好位": 0.03, "中団": 0.02, "差し": 0.05, "まくり": 0.07, "直勝負": 0.06
+      };
+      const e = earlyMap[style] ?? 0.0;
+      const l = lateMap[style] ?? 0.0;
+      if (t < 0.65) {
+        return e * (t / 0.65);
+      }
+      const k = (t - 0.65) / 0.35;
+      return e * (1 - k) + l * k;
+    }
+
+    function closePlayer() {
+      if (animId) cancelAnimationFrame(animId);
+      animId = null;
+      const box = document.getElementById("race-player-box");
+      if (box) box.style.display = "none";
+    }
+
+    function playRace(raceNo) {
+      const race = RACES_DATA.find(r => r.race_no === raceNo);
+      if (!race) return;
+
+      if (animId) cancelAnimationFrame(animId);
+      const box = document.getElementById("race-player-box");
+      const title = document.getElementById("player-title");
+      const ticker = document.getElementById("player-ticker");
+      const canvas = document.getElementById("race-canvas");
+      const ctx = canvas.getContext("2d");
+
+      box.style.display = "block";
+      title.textContent = `${race.name}（${race.venue}・${race.surface}${race.distance}m・${race.pace}）`;
+
+      const startX = 65;
+      const goalX = canvas.width - 55;
+      const laneTop = 34;
+      const laneGap = 24;
+      const durationMs = 4500;
+      const startTime = performance.now();
+
+      function frame(now) {
+        const elapsed = now - startTime;
+        const t = Math.min(1.0, elapsed / durationMs);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#2e7d32";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // スタート・ゴール線
+        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(startX, 18);
+        ctx.lineTo(startX, canvas.height - 16);
+        ctx.moveTo(goalX, 18);
+        ctx.lineTo(goalX, canvas.height - 16);
+        ctx.stroke();
+
+        // レーンと各馬の描画
+        const positions = [];
+        race.runners.forEach((rn, idx) => {
+          const y = laneTop + idx * laneGap;
+          ctx.strokeStyle = "rgba(255,255,255,0.18)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(startX, y + 8);
+          ctx.lineTo(goalX, y + 8);
+          ctx.stroke();
+
+          // 最終着順に応じた進み具合（1着=1.0、下位ほど少し手前）
+          const rankFactor = 1.0 - (rn.rank - 1) * 0.022;
+          const baseProgress = t * rankFactor;
+          const styleOffset = styleBasePos(rn.chosen_style, t) * (1 - Math.abs(t - 0.5) * 0.4);
+          const prog = Math.max(0, Math.min(1.03, baseProgress + styleOffset));
+          const x = startX + (goalX - startX) * prog;
+
+          const gColor = GATE_COLORS[rn.gate_no] || "#fff";
+          ctx.fillStyle = gColor;
+          ctx.beginPath();
+          ctx.arc(x, y, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#111";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = gColor === "#222222" || gColor === "#8e24aa" ? "#fff" : "#111";
+          ctx.font = "bold 10px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(rn.gate_no), x, y);
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = "#fff";
+          ctx.font = "11px sans-serif";
+          ctx.fillText(`${rn.horse_name} (${rn.chosen_style})`, Math.min(goalX - 130, x + 12), y);
+
+          positions.push({ prog, rn });
+        });
+
+        positions.sort((a, b) => b.prog - a.prog);
+        const top3Text = positions.slice(0, 3).map((p, i) => `${i + 1}番手:${p.rn.horse_name}`).join(" / ");
+        if (t < 0.35) {
+          ticker.textContent = `【序盤】${top3Text}`;
+        } else if (t < 0.75) {
+          ticker.textContent = `【中盤〜3・4角】${top3Text}`;
+        } else if (t < 1.0) {
+          ticker.textContent = `【直線勝負】${top3Text}`;
+        } else {
+          const w = race.runners[0];
+          ticker.textContent = `【ゴール確定】1着 ${w.horse_name}（${w.jockey_name}・${w.odds}倍）｜ ${race.commentary[1] || ""}`;
+        }
+
+        if (t < 1.0) {
+          animId = requestAnimationFrame(frame);
+        }
+      }
+
+      animId = requestAnimationFrame(frame);
+    }
+  </script>
 
 </body>
 </html>
