@@ -307,7 +307,7 @@ def create_npc_horse(slot_idx: int, course: RaceCourse) -> Horse:
         best_style=random.choice(ALL_STYLES),
         distance_apt=dist_apt,
         speed=round(random.uniform(low, high), 1),
-        stamina=round(random.uniform(low, high), 1),
+        sustain=round(random.uniform(low, high), 1),
         burst=round(random.uniform(low, high), 1),
         stamina_hp=100.0,
         max_stamina_hp=100.0,
