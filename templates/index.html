@@ -274,6 +274,55 @@
     </form>
   </div>
 
+  <h2>自厩舎騎手強化（4ヶ月クールタイム・NPC対象外）</h2>
+  <div class="panel">
+    {% if train_cooldown > 0 %}
+      <p>現在クールタイム中です：<strong>あと {{ train_cooldown }} 週（約 {{ (train_cooldown + 3) // 4 }} ヶ月）</strong>で再強化できます。</p>
+    {% else %}
+      <form action="{{ url_for('train_jockey_route') }}" method="post">
+        <label>強化する脚質:
+          <select name="stat_key">
+            {% for key, label in stat_labels.items() %}
+              <option value="{{ key }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>強化プラン:
+          <select name="plan_key">
+            {% for p_key, p_info in train_plans.items() %}
+              <option value="{{ p_key }}">{{ p_info.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <button type="submit">自厩舎騎手を強化する</button>
+      </form>
+    {% endif %}
+  </div>
+
+  <h2>騎手特殊能力ガチャ</h2>
+  <div class="panel">
+    <form action="{{ url_for('skill_gacha_route') }}" method="post">
+      <label>対象騎手:
+        <select name="jockey_id">
+          {% for j in jockey_rows %}
+            <option value="{{ j.id }}">{{ j.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>ガチャ種別:
+        <select name="gacha_mode">
+          <option value="random">ランダム特殊能力ガチャ（30,000,000円）</option>
+          <option value="plus">プラス確定ガチャ（100,000,000円）</option>
+        </select>
+      </label>
+
+      <button type="submit">ガチャを引く</button>
+    </form>
+  </div>
+
   <h2>騎手一覧（4脚質ランク・固有スキル）</h2>
   <div class="panel">
     <table>
