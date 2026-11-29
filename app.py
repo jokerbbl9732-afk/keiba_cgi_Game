@@ -22,7 +22,17 @@ from game_loop import (
     retire_horse,
     run_one_week,
 )
-from jockey import Condition, Jockey, create_npc_jockeys, value_to_rank
+from jockey import (
+    Condition,
+    GACHA_PLUS_COST,
+    GACHA_RANDOM_COST,
+    JOCKEY_STAT_LABELS,
+    JOCKEY_TRAIN_PLANS,
+    Jockey,
+    create_npc_jockeys,
+    roll_skill_gacha,
+    value_to_rank,
+)
 from race_engine import ALL_STYLES, EvenMonthMenu, Horse, RaceEntry
 
 app = Flask(__name__)
@@ -42,6 +52,7 @@ class GameState:
             senkou=65.0,
             sashi=62.0,
             oikomi=60.0,
+            skill_desc="自馬騎乗で4脚質が成長",
         )
 
         starters = create_starter_broodmares()
@@ -131,6 +142,8 @@ def index():
         for j in STATE.available_jockeys()
     ]
 
+    train_cooldown = STATE.player_jockey.remaining_train_cooldown(STATE.clock.total_weeks)
+
     return render_template(
         "index.html",
         state=STATE,
@@ -139,6 +152,9 @@ def index():
         menus=list(EvenMonthMenu),
         gene_ranks=list(GeneRank),
         jockey_rows=jockey_rows,
+        stat_labels=JOCKEY_STAT_LABELS,
+        train_plans=JOCKEY_TRAIN_PLANS,
+        train_cooldown=train_cooldown,
     )
 
 
@@ -189,6 +205,55 @@ def advance_week():
     if summary.month_logs:
         STATE.messages.extend(summary.month_logs)
 
+    return redirect(url_for("index"))
+
+
+@app.route("/train_jockey", methods=["POST"])
+def train_jockey_route():
+    """自厩舎騎手のみ強化可能（NPC騎手は対象外・4ヶ月クールタイム）"""
+    stat_key = request.form.get("stat_key", "senkou")
+    plan_key = request.form.get("plan_key", "normal")
+    plan = JOCKEY_TRAIN_PLANS.get(plan_key, JOCKEY_TRAIN_PLANS["normal"])
+    cost = int(plan["cost"])
+
+    if STATE.funds < cost:
+        STATE.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+        return redirect(url_for("index"))
+
+    ok, spent, msg = STATE.player_jockey.train_stat(
+        stat_key=stat_key,
+        current_week=STATE.clock.total_weeks,
+        plan_key=plan_key,
+    )
+    if ok:
+        STATE.funds -= spent
+    STATE.messages.append(msg)
+    return redirect(url_for("index"))
+
+
+@app.route("/skill_gacha", methods=["POST"])
+def skill_gacha_route():
+    """特殊能力ガチャ（3,000万円ランダム / 1億円プラス確定）"""
+    jockey_id = request.form.get("jockey_id", "")
+    gacha_mode = request.form.get("gacha_mode", "random")
+    jockey = STATE.find_jockey(jockey_id)
+
+    if not jockey:
+        STATE.messages.append("対象の騎手が見つかりませんでした。")
+        return redirect(url_for("index"))
+
+    plus_only = gacha_mode == "plus"
+    cost = GACHA_PLUS_COST if plus_only else GACHA_RANDOM_COST
+
+    if STATE.funds < cost:
+        STATE.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+        return redirect(url_for("index"))
+
+    STATE.funds -= cost
+    picked, msg = roll_skill_gacha(jockey, plus_only=plus_only)
+    if picked is None:
+        STATE.funds += cost
+    STATE.messages.append(msg)
     return redirect(url_for("index"))
 
 
