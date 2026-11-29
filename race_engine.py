@@ -418,13 +418,11 @@ def _pace_aptitude_modifier(apt: PaceAptitude, pace: str) -> float:
 
 def _venue_aptitude_modifier(apt: VenueAptitude, venue: str) -> float:
     v = apt.score_val
-    # 例：venue_aptitude の判定部分
-if "A場" in course.venue:
-    # A場（園田）得意馬の補正
-    ...
-elif "B場" in course.venue:
-    # B場（姫路）得意馬の補正
-    ...
+    if "A場" in venue:
+        return round(1.0 + v * 0.03, 4)
+    if "B場" in venue:
+        return round(1.0 + v * 0.03, 4)
+    return 1.0
 
 
 
