@@ -161,58 +161,100 @@ def retire_horse(
 
     return "\n".join(messages)
 
+SONODA_DISTANCES = [820, 1230, 1400, 1700, 1870, 2400]
+HIMEJI_DISTANCES = [800, 1400, 1500, 1800, 2000]
+
+
+def is_sonoda_open(month: int, week_in_month: int) -> bool:
+    """園田（A場）：1月1週、または 3月3週〜12月4週（6月4週を除く）"""
+    if month == 1 and week_in_month == 1:
+        return True
+    if month == 1 or month == 2:
+        return False
+    if month == 3 and week_in_month < 3:
+        return False
+    if month == 6 and week_in_month == 4:
+        return False
+    return True
+
+
+def is_himeji_open(month: int, week_in_month: int) -> bool:
+    """姫路（B場）：1月2週〜3月2週"""
+    if month == 1 and week_in_month >= 2:
+        return True
+    if month == 2:
+        return True
+    if month == 3 and week_in_month <= 2:
+        return True
+    return False
+
+
+def _race_spec(race_no: int, month: int, week_in_month: int, is_early_3yo_season: bool):
+    if race_no <= 3:
+        r_class = "新馬・未勝利"
+        is_stakes = False
+        age_limit = "2歳" if month >= 6 else "3歳"
+        prize = 8_000_000
+        title = f"第{race_no}R 新馬・未勝利戦"
+    elif race_no <= 8:
+        if is_early_3yo_season:
+            r_class = "Aクラス"
+            age_limit = "3歳上半期限定" if race_no == 8 else None
+        else:
+            r_class = "Bクラス" if race_no <= 6 else "Aクラス"
+            age_limit = None
+        is_stakes = False
+        prize = 16_000_000 if r_class == "Aクラス" else 11_000_000
+        title = f"第{race_no}R {r_class}戦"
+    else:
+        r_class = "Aクラス"
+        is_stakes = True
+        age_limit = "3歳" if (is_early_3yo_season and race_no == 9) else None
+        prize = 35_000_000
+        title = f"第{race_no}R {month}月{week_in_month}週重賞"
+    return r_class, is_stakes, age_limit, prize, title
+
 
 def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCourse]:
-    """1週（10R）分のレース番組を生成（800〜2400m・A場/B場・3歳上半期Bクラスなし）"""
+    """
+    園田（A場）と姫路（B場）の開催日程・距離・ダート限定ルールに基づいて1週（10R）を生成する。
+    """
+    sonoda_open = is_sonoda_open(month, week_in_month)
+    himeji_open = is_himeji_open(month, week_in_month)
     is_early_3yo_season = month <= 6
-    distance_by_race = {
-        1: 1000,
-        2: 1400,
-        3: 2400,
-        4: 1200,
-        5: 1600,
-        6: 2000,
-        7: 2200,
-        8: 1800,
-        9: 1400,
-        10: 2400,
-    }
+
     courses: List[RaceCourse] = []
 
     for r_no in range(1, 11):
-        venue = "A場" if r_no % 2 == 1 else "B場"
-        if r_no <= 3:
-            r_class = "新馬・未勝利"
-            is_stakes = False
-            age_limit = "2歳" if month >= 6 else "3歳"
-            prize = 8_000_000
-            name = f"第{r_no}R 新馬・未勝利戦"
-        elif r_no <= 8:
-            if is_early_3yo_season:
-                r_class = "Aクラス"
-                age_limit = "3歳上半期限定" if r_no == 8 else None
-            else:
-                r_class = "Bクラス" if r_no <= 6 else "Aクラス"
-                age_limit = None
-            is_stakes = False
-            prize = 16_000_000 if r_class == "Aクラス" else 11_000_000
-            name = f"第{r_no}R {r_class}戦"
+        # そのレース枠（1〜10R）を担当する競馬場を決定
+        if sonoda_open and himeji_open:
+            # 万が一重なる週があれば奇数R=園田、偶数R=姫路
+            venue_label = "園田競馬場（A場）" if r_no % 2 == 1 else "姫路競馬場（B場）"
+            dist_pool = SONODA_DISTANCES if r_no % 2 == 1 else HIMEJI_DISTANCES
+        elif sonoda_open:
+            venue_label = "園田競馬場（A場）"
+            dist_pool = SONODA_DISTANCES
+        elif himeji_open:
+            venue_label = "姫路競馬場（B場）"
+            dist_pool = HIMEJI_DISTANCES
         else:
-            r_class = "Aクラス"
-            is_stakes = True
-            age_limit = "3歳" if (is_early_3yo_season and r_no == 9) else None
-            prize = 35_000_000
-            name = f"第{r_no}R {month}月{week_in_month}週重賞"
+            # 開催対象外週のフォールバック（園田基準）
+            venue_label = "園田競馬場（A場）"
+            dist_pool = SONODA_DISTANCES
 
-        surface = "ダート" if r_no in (2, 5) else "芝"
+        distance = dist_pool[(r_no - 1 + month + week_in_month) % len(dist_pool)]
+        r_class, is_stakes, age_limit, prize, title = _race_spec(
+            r_no, month, week_in_month, is_early_3yo_season
+        )
+
         courses.append(
             RaceCourse(
                 race_no=r_no,
-                name=name,
+                name=f"{title}（{venue_label}）",
                 race_class=r_class,
-                distance=distance_by_race[r_no],
-                venue=venue,
-                surface=surface,
+                distance=distance,
+                venue=venue_label,
+                surface="ダート",
                 track_condition="良",
                 is_stakes=is_stakes,
                 age_limit=age_limit,
@@ -221,6 +263,7 @@ def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCour
         )
 
     return courses
+
 
 
 def is_horse_registered_in_week(
