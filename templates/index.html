@@ -551,8 +551,9 @@
       9: "#8e24aa", 10: "#00acc1", 11: "#a1887f", 12: "#90a4ae"
     };
 
+    const COAT_COLORS = ["#6d4c41", "#4e342e", "#8d6e63", "#3e2723", "#d7ccc8", "#5d4037"];
+
     function styleBasePos(style, t) {
-      // t: 0.0(スタート) -> 1.0(ゴール)
       const earlyMap = {
         "大逃げ": 0.22, "逃げ": 0.14, "逃先行": 0.09, "先行": 0.05,
         "好位": 0.01, "中団": -0.04, "差し": -0.09, "まくり": -0.08, "直勝負": -0.11
@@ -568,6 +569,143 @@
       }
       const k = (t - 0.65) / 0.35;
       return e * (1 - k) + l * k;
+    }
+
+    /**
+     * 実際に脚を動かして走る馬＋騎手＋砂煙をCanvasに描画する
+     */
+    function drawGallopingHorse(ctx, x, y, gateNo, phase, isFinished) {
+      const gateColor = GATE_COLORS[gateNo] || "#ffffff";
+      const coatColor = COAT_COLORS[gateNo % COAT_COLORS.length];
+      // ギャロップの上下バウンド（ゴール後は少し落ち着く）
+      const amp = isFinished ? 0.3 : 1.0;
+      const bounce = Math.sin(phase * 2) * 2.2 * amp;
+      const by = y + bounce;
+
+      ctx.save();
+
+      // 1. 地面の影 & 砂煙（芝・ダートの蹴り上げ）
+      ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+      ctx.beginPath();
+      ctx.ellipse(x, y + 11, 13, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (!isFinished) {
+        for (let d = 0; d < 3; d++) {
+          const dustPhase = (phase + d * 1.4) % 3.0;
+          const dx = x - 12 - dustPhase * 7;
+          const dy = y + 9 - dustPhase * 2.2;
+          const alpha = Math.max(0, 0.45 - dustPhase * 0.14);
+          ctx.fillStyle = `rgba(220, 235, 210, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 2.2 + dustPhase * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 2. しっぽ（風になびく動き）
+      const tailWave = Math.sin(phase * 2 - 0.8) * 3.5 * amp;
+      ctx.strokeStyle = "#1b1412";
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x - 10, by - 1);
+      ctx.quadraticCurveTo(x - 17, by - 3 + tailWave, x - 20, by + 3 + tailWave);
+      ctx.stroke();
+
+      // 3. 4本の脚（前脚2本・後脚2本のギャロップ開閉）
+      const fStride1 = Math.sin(phase) * 0.65 * amp;
+      const fStride2 = Math.sin(phase + 0.7) * 0.65 * amp;
+      const bStride1 = Math.sin(phase + Math.PI) * 0.7 * amp;
+      const bStride2 = Math.sin(phase + Math.PI + 0.7) * 0.7 * amp;
+
+      function drawLeg(hipX, hipY, angle, color) {
+        const kneeX = hipX + Math.sin(angle) * 6.5;
+        const kneeY = hipY + Math.cos(angle) * 6.5;
+        const footAngle = angle - 0.35 * amp;
+        const footX = kneeX + Math.sin(footAngle) * 6.0;
+        const footY = kneeY + Math.cos(footAngle) * 6.0;
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.3;
+        ctx.beginPath();
+        ctx.moveTo(hipX, hipY);
+        ctx.lineTo(kneeX, kneeY);
+        ctx.lineTo(footX, footY);
+        ctx.stroke();
+      }
+
+      // 奥側の脚（少し暗め）
+      drawLeg(x - 7, by + 2, bStride2, "#2c1d19");
+      drawLeg(x + 7, by + 2, fStride2, "#2c1d19");
+
+      // 4. 胴体
+      ctx.fillStyle = coatColor;
+      ctx.beginPath();
+      ctx.ellipse(x, by, 12, 5.6, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      // ゼッケン（枠番カラー＋番号）
+      ctx.fillStyle = gateColor;
+      ctx.fillRect(x - 5, by - 4.5, 9, 7);
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(x - 5, by - 4.5, 9, 7);
+      ctx.fillStyle = (gateColor === "#222222" || gateColor === "#8e24aa" || gateColor === "#e53935" || gateColor === "#1e88e5") ? "#fff" : "#111";
+      ctx.font = "bold 8px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(gateNo), x - 0.5, by - 1);
+
+      // 5. 首と頭（前後にうなずく動き）
+      const neckNod = Math.sin(phase * 2 + 0.5) * 1.8 * amp;
+      ctx.fillStyle = coatColor;
+      ctx.beginPath();
+      ctx.moveTo(x + 8, by - 2);
+      ctx.lineTo(x + 15, by - 10 + neckNod);
+      ctx.lineTo(x + 20, by - 7 + neckNod);
+      ctx.lineTo(x + 12, by + 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // 耳
+      ctx.beginPath();
+      ctx.moveTo(x + 14, by - 10 + neckNod);
+      ctx.lineTo(x + 13.5, by - 13.5 + neckNod);
+      ctx.lineTo(x + 16, by - 10 + neckNod);
+      ctx.fill();
+
+      // 手前側の脚
+      drawLeg(x - 8, by + 2.5, bStride1, coatColor);
+      drawLeg(x + 8, by + 2.5, fStride1, coatColor);
+
+      // 6. 騎手（モンキー乗り・枠番カラーの勝負服＆ヘルメット）
+      const riderY = by - 7.5 - bounce * 0.4;
+      // 騎手の胴体
+      ctx.fillStyle = gateColor;
+      ctx.beginPath();
+      ctx.ellipse(x + 1, riderY, 4.5, 3.2, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      // ヘルメット
+      ctx.fillStyle = gateColor;
+      ctx.beginPath();
+      ctx.arc(x + 5.5, riderY - 3, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // ヘルメットつば
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(x + 7.5, riderY - 3.5);
+      ctx.lineTo(x + 10.5, riderY - 3.2);
+      ctx.stroke();
+
+      ctx.restore();
     }
 
     function closePlayer() {
@@ -588,71 +726,89 @@
       const canvas = document.getElementById("race-canvas");
       const ctx = canvas.getContext("2d");
 
+      // 12頭がゆとりをもって走れる高さに設定
+      canvas.height = 380;
       box.style.display = "block";
       title.textContent = `${race.name}（${race.venue}・${race.surface}${race.distance}m・${race.pace}）`;
 
       const startX = 65;
-      const goalX = canvas.width - 55;
+      const goalX = canvas.width - 70;
       const laneTop = 34;
-      const laneGap = 24;
-      const durationMs = 4500;
+      const laneGap = 28;
+      const durationMs = 5500;
       const startTime = performance.now();
+      const isDirt = race.surface === "ダート";
 
       function frame(now) {
         const elapsed = now - startTime;
         const t = Math.min(1.0, elapsed / durationMs);
 
+        // 芝またはダートの背景
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = "#2e7d32";
+        ctx.fillStyle = isDirt ? "#8d6e63" : "#2e7d32";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        // スタート・ゴール線
-        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        // 走るスピード感が出る流れ線（芝目・ダート砂目）
+        const scrollOffset = (elapsed * 0.25) % 80;
+        ctx.strokeStyle = isDirt ? "rgba(255,235,205,0.16)" : "rgba(255,255,255,0.14)";
+        ctx.lineWidth = 2;
+        for (let gx = startX - scrollOffset; gx < goalX; gx += 80) {
+          if (gx < startX) continue;
+          ctx.beginPath();
+          ctx.moveTo(gx, 14);
+          ctx.lineTo(gx, canvas.height - 14);
+          ctx.stroke();
+        }
+
+        // 外ラチ・内ラチ（白い柵）
+        ctx.fillStyle = "#f5f5f5";
+        ctx.fillRect(startX - 10, 10, goalX - startX + 20, 4);
+        ctx.fillRect(startX - 10, canvas.height - 14, goalX - startX + 20, 4);
+
+        // スタート・ゴール線（紅白ゴール板風）
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(startX, 18);
-        ctx.lineTo(startX, canvas.height - 16);
-        ctx.moveTo(goalX, 18);
-        ctx.lineTo(goalX, canvas.height - 16);
+        ctx.moveTo(startX, 14);
+        ctx.lineTo(startX, canvas.height - 14);
         ctx.stroke();
 
-        // レーンと各馬の描画
+        ctx.strokeStyle = "#ffeb3b";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(goalX, 14);
+        ctx.lineTo(goalX, canvas.height - 14);
+        ctx.stroke();
+
         const positions = [];
         race.runners.forEach((rn, idx) => {
           const y = laneTop + idx * laneGap;
-          ctx.strokeStyle = "rgba(255,255,255,0.18)";
+          ctx.strokeStyle = "rgba(255,255,255,0.12)";
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(startX, y + 8);
-          ctx.lineTo(goalX, y + 8);
+          ctx.moveTo(startX, y + 12);
+          ctx.lineTo(goalX, y + 12);
           ctx.stroke();
 
-          // 最終着順に応じた進み具合（1着=1.0、下位ほど少し手前）
           const rankFactor = 1.0 - (rn.rank - 1) * 0.022;
           const baseProgress = t * rankFactor;
           const styleOffset = styleBasePos(rn.chosen_style, t) * (1 - Math.abs(t - 0.5) * 0.4);
           const prog = Math.max(0, Math.min(1.03, baseProgress + styleOffset));
           const x = startX + (goalX - startX) * prog;
 
-          const gColor = GATE_COLORS[rn.gate_no] || "#fff";
-          ctx.fillStyle = gColor;
-          ctx.beginPath();
-          ctx.arc(x, y, 8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = "#111";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
+          // 馬ごとの脚の回転位相（少しずつずらして自然な群れにする）
+          const phase = elapsed * 0.022 + idx * 0.9;
+          drawGallopingHorse(ctx, x, y, rn.gate_no, phase, t >= 1.0);
 
-          ctx.fillStyle = gColor === "#222222" || gColor === "#8e24aa" ? "#fff" : "#111";
-          ctx.font = "bold 10px sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(String(rn.gate_no), x, y);
-
+          // 馬名・脚質ラベル
           ctx.textAlign = "left";
-          ctx.fillStyle = "#fff";
-          ctx.font = "11px sans-serif";
-          ctx.fillText(`${rn.horse_name} (${rn.chosen_style})`, Math.min(goalX - 130, x + 12), y);
+          ctx.fillStyle = rn.owner_label !== "NPC" ? "#ffeb3b" : "#ffffff";
+          ctx.font = rn.owner_label !== "NPC" ? "bold 11px sans-serif" : "11px sans-serif";
+          ctx.fillText(
+            `${rn.horse_name} (${rn.chosen_style})`,
+            Math.min(goalX - 135, x + 23),
+            y + 2
+          );
 
           positions.push({ prog, rn });
         });
@@ -678,6 +834,7 @@
       animId = requestAnimationFrame(frame);
     }
   </script>
+
 
 </body>
 </html>
