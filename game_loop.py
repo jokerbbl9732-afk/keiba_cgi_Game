@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from enum import Enum
+import random
+from typing import Dict, List, Optional, Tuple
 
 from broodmare import (
     Broodmare,
@@ -18,6 +20,13 @@ from race_engine import (
     process_end_of_month,
     simulate_race,
 )
+
+
+class RidePriorityMode(str, Enum):
+    """同じレースで騎手が競合した際の騎乗優先ルール"""
+    FIRST_COME = "先着"
+    PRIZE = "賞金"
+    ABILITY = "能力"
 
 
 @dataclass
@@ -201,6 +210,55 @@ def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCour
     return courses
 
 
+def resolve_jockey_conflicts(
+    race_no: int,
+    entries: List[RaceEntry],
+    priority_mode: RidePriorityMode,
+    npc_jockeys: List[Jockey],
+) -> Tuple[List[RaceEntry], List[str]]:
+    """
+    同一レース内で同じ騎手への登録が重複した際、騎乗順（先着／賞金／能力）で優先馬を決定する。
+    """
+    if len(entries) <= 1:
+        return entries, []
+
+    indexed: List[Tuple[int, RaceEntry]] = list(enumerate(entries))
+
+    if priority_mode == RidePriorityMode.PRIZE:
+        indexed.sort(key=lambda pair: (-pair[1].horse.total_prize, pair[0]))
+    elif priority_mode == RidePriorityMode.ABILITY:
+        indexed.sort(
+            key=lambda pair: (
+                -(pair[1].horse.speed + pair[1].horse.sustain + pair[1].horse.burst),
+                pair[0],
+            )
+        )
+    else:
+        # 先着順
+        indexed.sort(key=lambda pair: pair[0])
+
+    used_jockey_ids = set()
+    logs: List[str] = []
+
+    for _, entry in indexed:
+        if entry.jockey.id not in used_jockey_ids:
+            used_jockey_ids.add(entry.jockey.id)
+        else:
+            old_name = entry.jockey.name
+            candidates = [j for j in npc_jockeys if j.id not in used_jockey_ids]
+            fallback = random.choice(candidates) if candidates else random.choice(npc_jockeys)
+            entry.jockey = fallback
+            used_jockey_ids.add(fallback.id)
+            logs.append(
+                f"騎乗順（{priority_mode.value}優先）：第{race_no}R {entry.horse.name} は"
+                f"「{old_name}」競合のため「{fallback.name}」へ乗り替わり"
+            )
+
+    # 表示順は元の登録順に戻す
+    indexed.sort(key=lambda pair: pair[0])
+    return [pair[1] for pair in indexed], logs
+
+
 def run_one_week(
     clock: GameClock,
     horses: List[Horse],
@@ -208,6 +266,7 @@ def run_one_week(
     broodmares: List[Broodmare],
     stallions: List[Stallion],
     npc_jockeys: Optional[List[Jockey]] = None,
+    ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME,
 ) -> WeekSummary:
     if npc_jockeys is None:
         npc_jockeys = create_npc_jockeys()
@@ -215,16 +274,23 @@ def run_one_week(
     current_label = clock.label()
     courses = create_default_week_courses(clock.month, clock.week_in_month)
 
+    resolved_entries: Dict[int, List[RaceEntry]] = {}
+    conflict_logs: List[str] = []
+    for r_no, r_entries in entries_by_race_no.items():
+        fixed, logs = resolve_jockey_conflicts(r_no, r_entries, ride_priority, npc_jockeys)
+        resolved_entries[r_no] = fixed
+        conflict_logs.extend(logs)
+
     jockey_weekly_rides: Dict[str, int] = {}
     registered_horse_ids = set()
-    for r_entries in entries_by_race_no.values():
+    for r_entries in resolved_entries.values():
         for ent in r_entries:
             jockey_weekly_rides[ent.jockey.id] = jockey_weekly_rides.get(ent.jockey.id, 0) + 1
             registered_horse_ids.add(ent.horse.id)
 
     race_results: List[RaceResult] = []
     for course in courses:
-        p_entries = entries_by_race_no.get(course.race_no, [])
+        p_entries = resolved_entries.get(course.race_no, [])
         res = simulate_race(
             course=course,
             player_entries=p_entries,
@@ -242,9 +308,9 @@ def run_one_week(
     finished_month = clock.month
     month_changed = clock.advance_week()
 
-    month_logs: List[str] = []
+    month_logs: List[str] = list(conflict_logs)
     if month_changed:
-        month_logs = process_end_of_month(horses, finished_month)
+        month_logs.extend(process_end_of_month(horses, finished_month))
         for h in horses:
             if h.retired and h.retire_reason == "9歳終了による強制引退":
                 msg = retire_horse(h, broodmares, stallions, force=True)
@@ -264,6 +330,7 @@ def run_one_month(
     broodmares: List[Broodmare],
     stallions: List[Stallion],
     npc_jockeys: Optional[List[Jockey]] = None,
+    ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME,
 ) -> List[WeekSummary]:
     summaries: List[WeekSummary] = []
     for _ in range(4):
@@ -275,6 +342,7 @@ def run_one_month(
             broodmares=broodmares,
             stallions=stallions,
             npc_jockeys=npc_jockeys,
+            ride_priority=ride_priority,
         )
         summaries.append(summary)
     return summaries
