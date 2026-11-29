@@ -715,7 +715,7 @@
       if (box) box.style.display = "none";
     }
 
-    function playRace(raceNo) {
+        function playRace(raceNo) {
       const race = RACES_DATA.find(r => r.race_no === raceNo);
       if (!race) return;
 
@@ -726,10 +726,12 @@
       const canvas = document.getElementById("race-canvas");
       const ctx = canvas.getContext("2d");
 
-      // 12頭がゆとりをもって走れる高さに設定
       canvas.height = 380;
       box.style.display = "block";
       title.textContent = `${race.name}（${race.venue}・${race.surface}${race.distance}m・${race.pace}）`;
+
+      // 馬番（1〜12番）順に並べ替えてレーン位置を馬番と完全連動させる
+      const runnersByGate = [...race.runners].sort((a, b) => a.gate_no - b.gate_no);
 
       const startX = 65;
       const goalX = canvas.width - 70;
@@ -748,7 +750,7 @@
         ctx.fillStyle = isDirt ? "#8d6e63" : "#2e7d32";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        // 走るスピード感が出る流れ線（芝目・ダート砂目）
+        // 走るスピード感が出る流れ線
         const scrollOffset = (elapsed * 0.25) % 80;
         ctx.strokeStyle = isDirt ? "rgba(255,235,205,0.16)" : "rgba(255,255,255,0.14)";
         ctx.lineWidth = 2;
@@ -765,7 +767,7 @@
         ctx.fillRect(startX - 10, 10, goalX - startX + 20, 4);
         ctx.fillRect(startX - 10, canvas.height - 14, goalX - startX + 20, 4);
 
-        // スタート・ゴール線（紅白ゴール板風）
+        // スタート線・ゴール線
         ctx.strokeStyle = "rgba(255,255,255,0.75)";
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -781,8 +783,12 @@
         ctx.stroke();
 
         const positions = [];
-        race.runners.forEach((rn, idx) => {
-          const y = laneTop + idx * laneGap;
+        runnersByGate.forEach((rn) => {
+          // 馬番（1〜12）に連動したレーンY座標
+          const laneIdx = Math.max(0, rn.gate_no - 1);
+          const y = laneTop + laneIdx * laneGap;
+
+          // レーン線とスタート左側の馬番表示
           ctx.strokeStyle = "rgba(255,255,255,0.12)";
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -790,23 +796,29 @@
           ctx.lineTo(goalX, y + 12);
           ctx.stroke();
 
+          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.font = "bold 11px sans-serif";
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`${rn.gate_no}番`, startX - 14, y);
+
           const rankFactor = 1.0 - (rn.rank - 1) * 0.022;
           const baseProgress = t * rankFactor;
           const styleOffset = styleBasePos(rn.chosen_style, t) * (1 - Math.abs(t - 0.5) * 0.4);
           const prog = Math.max(0, Math.min(1.03, baseProgress + styleOffset));
           const x = startX + (goalX - startX) * prog;
 
-          // 馬ごとの脚の回転位相（少しずつずらして自然な群れにする）
-          const phase = elapsed * 0.022 + idx * 0.9;
+          // 馬番に連動したギャロップ位相
+          const phase = elapsed * 0.022 + rn.gate_no * 0.9;
           drawGallopingHorse(ctx, x, y, rn.gate_no, phase, t >= 1.0);
 
-          // 馬名・脚質ラベル
+          // 馬番＋馬名＋脚質ラベル
           ctx.textAlign = "left";
           ctx.fillStyle = rn.owner_label !== "NPC" ? "#ffeb3b" : "#ffffff";
           ctx.font = rn.owner_label !== "NPC" ? "bold 11px sans-serif" : "11px sans-serif";
           ctx.fillText(
-            `${rn.horse_name} (${rn.chosen_style})`,
-            Math.min(goalX - 135, x + 23),
+            `[${rn.gate_no}] ${rn.horse_name} (${rn.chosen_style})`,
+            Math.min(goalX - 145, x + 23),
             y + 2
           );
 
@@ -814,7 +826,11 @@
         });
 
         positions.sort((a, b) => b.prog - a.prog);
-        const top3Text = positions.slice(0, 3).map((p, i) => `${i + 1}番手:${p.rn.horse_name}`).join(" / ");
+        const top3Text = positions
+          .slice(0, 3)
+          .map((p, i) => `${i + 1}番手:[${p.rn.gate_no}]${p.rn.horse_name}`)
+          .join(" / ");
+
         if (t < 0.35) {
           ticker.textContent = `【序盤】${top3Text}`;
         } else if (t < 0.75) {
@@ -823,7 +839,7 @@
           ticker.textContent = `【直線勝負】${top3Text}`;
         } else {
           const w = race.runners[0];
-          ticker.textContent = `【ゴール確定】1着 ${w.horse_name}（${w.jockey_name}・${w.odds}倍）｜ ${race.commentary[1] || ""}`;
+          ticker.textContent = `【ゴール確定】1着 [${w.gate_no}番] ${w.horse_name}（${w.jockey_name}・${w.odds}倍）｜ ${race.commentary[1] || ""}`;
         }
 
         if (t < 1.0) {
@@ -833,6 +849,7 @@
 
       animId = requestAnimationFrame(frame);
     }
+
   </script>
 
 
