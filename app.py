@@ -16,6 +16,7 @@ from broodmare import (
 )
 from game_loop import (
     GameClock,
+    RidePriorityMode,
     Stallion,
     WeekSummary,
     create_default_week_courses,
@@ -42,6 +43,7 @@ class GameState:
     def __init__(self) -> None:
         self.owner_id: int = 1
         self.clock = GameClock(year=1, month=1, week_in_month=1, total_weeks=1)
+        self.ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME
         self.npc_jockeys: List[Jockey] = create_npc_jockeys()
         self.player_jockey = Jockey(
             id="pj_1",
@@ -151,11 +153,23 @@ def index():
         styles=ALL_STYLES,
         menus=list(EvenMonthMenu),
         gene_ranks=list(GeneRank),
+        priority_modes=list(RidePriorityMode),
         jockey_rows=jockey_rows,
         stat_labels=JOCKEY_STAT_LABELS,
         train_plans=JOCKEY_TRAIN_PLANS,
         train_cooldown=train_cooldown,
     )
+
+
+@app.route("/set_ride_priority", methods=["POST"])
+def set_ride_priority_route():
+    mode_val = request.form.get("ride_priority", "")
+    try:
+        STATE.ride_priority = RidePriorityMode(mode_val)
+        STATE.messages.append(f"騎乗順（競合時の優先ルール）を「{STATE.ride_priority.value}順」に変更しました。")
+    except ValueError:
+        pass
+    return redirect(url_for("index"))
 
 
 @app.route("/register_race", methods=["POST"])
@@ -189,6 +203,7 @@ def advance_week():
         broodmares=STATE.broodmares,
         stallions=STATE.stallions,
         npc_jockeys=STATE.npc_jockeys,
+        ride_priority=STATE.ride_priority,
     )
     STATE.last_week_summary = summary
     STATE.week_entries = {}
