@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Dict, List, Optional
 
@@ -19,6 +20,7 @@ from game_loop import (
     RidePriorityMode,
     Stallion,
     WeekSummary,
+    check_consecutive_week_warning,
     create_default_week_courses,
     retire_horse,
     run_one_week,
@@ -94,7 +96,8 @@ class GameState:
             )
         ]
 
-        self.week_entries: Dict[int, List[RaceEntry]] = {}
+        # total_weeks -> race_no -> [RaceEntry, ...]
+        self.entries_by_week: Dict[int, Dict[int, List[RaceEntry]]] = {}
         self.last_week_summary: Optional[WeekSummary] = None
         self.messages: List[str] = ["1億円からスタートし、繁殖牝馬（3,000万円）を確保しました。"]
 
@@ -123,9 +126,51 @@ class GameState:
 STATE = GameState()
 
 
+def _build_races_payload(summary: Optional[WeekSummary]) -> str:
+    if not summary:
+        return "[]"
+    payload = []
+    for r in summary.race_results:
+        payload.append(
+            {
+                "race_no": r.course.race_no,
+                "name": r.course.name,
+                "venue": r.course.venue,
+                "surface": r.course.surface,
+                "distance": r.course.distance,
+                "track_condition": r.course.track_condition,
+                "pace": r.pace,
+                "commentary": r.commentary,
+                "runners": [
+                    {
+                        "rank": rn.rank,
+                        "gate_no": rn.gate_no,
+                        "horse_name": rn.horse_name,
+                        "owner_label": rn.owner_label,
+                        "jockey_name": rn.jockey_name,
+                        "chosen_style": rn.chosen_style,
+                        "odds": rn.odds,
+                        "prize": rn.prize,
+                        "notes": " / ".join(rn.events + rn.triggered_skills),
+                    }
+                    for rn in r.runners
+                ],
+            }
+        )
+    return json.dumps(payload, ensure_ascii=False)
+
+
 @app.route("/")
 def index():
-    courses = create_default_week_courses(STATE.clock.month, STATE.clock.week_in_month)
+    cur_week = STATE.clock.total_weeks
+    _, next_month, next_week_in_month, next_week_total = STATE.clock.next_week_info()
+
+    this_week_courses = create_default_week_courses(STATE.clock.month, STATE.clock.week_in_month)
+    next_week_courses = create_default_week_courses(next_month, next_week_in_month)
+
+    this_week_entries = STATE.entries_by_week.get(cur_week, {})
+    next_week_entries = STATE.entries_by_week.get(next_week_total, {})
+
     jockey_rows = [
         {
             "id": j.id,
@@ -149,7 +194,13 @@ def index():
     return render_template(
         "index.html",
         state=STATE,
-        courses=courses,
+        cur_week=cur_week,
+        next_week_total=next_week_total,
+        next_week_label=STATE.clock.next_week_label(),
+        this_week_courses=this_week_courses,
+        next_week_courses=next_week_courses,
+        this_week_entries=this_week_entries,
+        next_week_entries=next_week_entries,
         styles=ALL_STYLES,
         menus=list(EvenMonthMenu),
         gene_ranks=list(GeneRank),
@@ -158,6 +209,7 @@ def index():
         stat_labels=JOCKEY_STAT_LABELS,
         train_plans=JOCKEY_TRAIN_PLANS,
         train_cooldown=train_cooldown,
+        races_json=_build_races_payload(STATE.last_week_summary),
     )
 
 
@@ -174,6 +226,12 @@ def set_ride_priority_route():
 
 @app.route("/register_race", methods=["POST"])
 def register_race():
+    target_week = int(request.form.get("target_week", STATE.clock.total_weeks))
+    allowed_weeks = {STATE.clock.total_weeks, STATE.clock.total_weeks + 1}
+    if target_week not in allowed_weeks:
+        STATE.messages.append("登録できるのは今週と来週（2週間分）までです。")
+        return redirect(url_for("index"))
+
     race_no = int(request.form["race_no"])
     horse_id = request.form["horse_id"]
     jockey_id = request.form["jockey_id"]
@@ -182,31 +240,58 @@ def register_race():
     horse = STATE.find_horse(horse_id)
     jockey = STATE.find_jockey(jockey_id)
     if horse and not horse.retired and jockey and chosen_style in ALL_STYLES:
+        warn = check_consecutive_week_warning(STATE.entries_by_week, target_week, horse)
         entry = RaceEntry(
             horse=horse,
             jockey=jockey,
             chosen_style=chosen_style,
         )
-        STATE.week_entries.setdefault(race_no, []).append(entry)
+        week_map = STATE.entries_by_week.setdefault(target_week, {})
+        week_map.setdefault(race_no, []).append(entry)
+
+        week_tag = "今週" if target_week == STATE.clock.total_weeks else "来週"
         STATE.messages.append(
-            f"第{race_no}Rに {horse.name}（騎手:{jockey.name} / 脚質:{chosen_style}）を登録しました。"
+            f"[{week_tag}] 第{race_no}Rに {horse.name}（騎手:{jockey.name} / 脚質:{chosen_style}）を登録しました。"
         )
+        if warn:
+            STATE.messages.append(warn)
+    return redirect(url_for("index"))
+
+
+@app.route("/cancel_registration", methods=["POST"])
+def cancel_registration_route():
+    target_week = int(request.form["target_week"])
+    race_no = int(request.form["race_no"])
+    idx = int(request.form["idx"])
+
+    week_map = STATE.entries_by_week.get(target_week, {})
+    r_list = week_map.get(race_no, [])
+    if 0 <= idx < len(r_list):
+        removed = r_list.pop(idx)
+        if not r_list:
+            week_map.pop(race_no, None)
+        if not week_map:
+            STATE.entries_by_week.pop(target_week, None)
+        week_tag = "今週" if target_week == STATE.clock.total_weeks else "来週"
+        STATE.messages.append(f"[{week_tag}] 第{race_no}Rの {removed.horse.name} の登録を取り消しました。")
     return redirect(url_for("index"))
 
 
 @app.route("/advance_week", methods=["POST"])
 def advance_week():
+    executed_week = STATE.clock.total_weeks
+    week_entries = STATE.entries_by_week.pop(executed_week, {})
+
     summary = run_one_week(
         clock=STATE.clock,
         horses=STATE.horses,
-        entries_by_race_no=STATE.week_entries,
+        entries_by_race_no=week_entries,
         broodmares=STATE.broodmares,
         stallions=STATE.stallions,
         npc_jockeys=STATE.npc_jockeys,
         ride_priority=STATE.ride_priority,
     )
     STATE.last_week_summary = summary
-    STATE.week_entries = {}
 
     earned = 0
     for r in summary.race_results:
@@ -225,7 +310,6 @@ def advance_week():
 
 @app.route("/train_jockey", methods=["POST"])
 def train_jockey_route():
-    """自厩舎騎手のみ強化可能（NPC騎手は対象外・4ヶ月クールタイム）"""
     stat_key = request.form.get("stat_key", "senkou")
     plan_key = request.form.get("plan_key", "normal")
     plan = JOCKEY_TRAIN_PLANS.get(plan_key, JOCKEY_TRAIN_PLANS["normal"])
@@ -248,7 +332,6 @@ def train_jockey_route():
 
 @app.route("/skill_gacha", methods=["POST"])
 def skill_gacha_route():
-    """特殊能力ガチャ（3,000万円ランダム / 1億円プラス確定）"""
     jockey_id = request.form.get("jockey_id", "")
     gacha_mode = request.form.get("gacha_mode", "random")
     jockey = STATE.find_jockey(jockey_id)
