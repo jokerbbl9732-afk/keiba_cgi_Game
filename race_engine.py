@@ -290,3 +290,278 @@ def _apply_class_result(horse: Horse, rank: int) -> Optional[str]:
         horse.horse_class = "Aクラス"
         return "Aクラス昇格"
 
+    return None
+
+
+def _build_npc_field(
+    course: RaceCourse,
+    needed_count: int,
+    npc_jockeys: List[Jockey],
+) -> List[RaceEntry]:
+    npc_pool: List[RaceEntry] = []
+    base_rating_by_class = {
+        "新馬": 64.0,
+        "未勝利": 66.0,
+        "Bクラス": 73.0,
+        "Aクラス": 81.0,
+    }
+    base_r = base_rating_by_class.get(course.race_class, 72.0)
+
+    for i in range(needed_count):
+        rating = base_r + random.uniform(-6.0, 7.0)
+        d_min = max(800, course.distance - random.choice([200, 250, 300]))
+        d_max = min(2400, course.distance + random.choice([200, 250, 300]))
+        max_hp = round(random.uniform(90.0, 125.0), 1)
+        npc_horse = Horse(
+            id=f"npc_{course.race_no}_{i}_{random.randint(100,999)}",
+            name=f"NPCホース{i+1}",
+            owner_id=None,
+            is_npc=True,
+            sex=random.choice(["牡", "牝"]),
+            age=random.choice([2, 3, 4, 5]),
+            horse_class=course.race_class,
+            best_style=random.choice(ALL_STYLES),
+            distance_apt=course.distance,
+            distance_min=d_min,
+            distance_max=d_max,
+            speed=round(rating + random.uniform(-3, 4), 1),
+            sustain=round(rating + random.uniform(-3, 4), 1),
+            burst=round(rating + random.uniform(-3, 4), 1),
+            max_stamina_hp=max_hp,
+            stamina_hp=max_hp,
+            condition=random.choice(list(Condition)),
+        )
+        jockey = random.choice(npc_jockeys)
+        style = npc_horse.best_style if random.random() < 0.75 else random.choice(ALL_STYLES)
+        npc_pool.append(RaceEntry(horse=npc_horse, jockey=jockey, chosen_style=style))
+    return npc_pool
+
+
+def simulate_race(
+    course: RaceCourse,
+    player_entries: List[RaceEntry],
+    current_week: int,
+    current_month: int,
+    jockey_weekly_rides: Optional[Dict[str, int]] = None,
+    npc_jockeys: Optional[List[Jockey]] = None,
+) -> RaceResult:
+    if npc_jockeys is None:
+        npc_jockeys = create_npc_jockeys()
+    if jockey_weekly_rides is None:
+        jockey_weekly_rides = {}
+
+    field_size = 12
+    entries: List[RaceEntry] = list(player_entries[:field_size])
+    if len(entries) < field_size:
+        entries.extend(_build_npc_field(course, field_size - len(entries), npc_jockeys))
+
+    random.shuffle(entries)
+    pace = determine_pace([e.chosen_style for e in entries])
+    base_cost = get_base_stamina_cost(course.race_class, course.is_stakes)
+
+    scored: List[Tuple[float, int, RaceEntry, RaceEffect, List[str]]] = []
+    raw_powers: List[float] = []
+
+    for gate_idx, ent in enumerate(entries, start=1):
+        h = ent.horse
+        j = ent.jockey
+        events: List[str] = []
+
+        h.consecutive_races += 1
+        ren_tou_mult = 1.0
+        if h.consecutive_races >= 2:
+            ren_tou_mult = 1.5 + (h.consecutive_races - 2) * 0.5
+            events.append(f"連闘({h.consecutive_races}週連続)")
+
+        approx_odds = round(max(1.5, random.uniform(2.0, 28.0)), 1)
+        eff: RaceEffect = evaluate_jockey_for_race(
+            jockey=j,
+            horse_style=ent.chosen_style,
+            horse_best_style=h.best_style,
+            horse_condition=h.condition,
+            odds=approx_odds,
+            gate_no=gate_idx,
+            is_stakes=course.is_stakes,
+            weekly_rides=jockey_weekly_rides.get(j.id, 1),
+        )
+
+        stamina_cost = round(base_cost * ren_tou_mult * eff.stamina_mult, 1)
+        if not h.is_npc:
+            h.stamina_hp = round(max(0.0, h.stamina_hp - stamina_cost), 1)
+            events.append(f"体力-{stamina_cost}")
+
+        cond = eff.effective_condition or h.condition
+        cond_mult = {
+            Condition.BAD: 0.94,
+            Condition.NORMAL: 1.00,
+            Condition.GOOD: 1.04,
+            Condition.EXCELLENT: 1.08,
+        }[cond]
+
+        hp_ratio = (h.stamina_hp / h.max_stamina_hp) if h.max_stamina_hp > 0 else 1.0
+        fatigue_mult = 1.0 if hp_ratio >= 0.35 else (0.85 + 0.42 * hp_ratio)
+
+        dist_mod = _distance_aptitude_modifier(h.distance_min, h.distance_max, course.distance)
+        if dist_mod < 1.0:
+            events.append(f"距離適性外({h.distance_min}〜{h.distance_max}m)")
+
+        base_stat = h.speed * 0.42 + h.sustain * 0.30 + h.burst * 0.28
+        power = (
+            base_stat
+            * cond_mult
+            * fatigue_mult
+            * dist_mod
+            * _pace_style_modifier(pace, ent.chosen_style)
+            * _style_aptitude_bonus(h.best_style, ent.chosen_style)
+            * _pace_aptitude_modifier(h.pace_aptitude, pace)
+            * _venue_aptitude_modifier(h.venue_aptitude, course.venue)
+            * eff.score_mult
+        )
+        if eff.force_poor_run:
+            power *= 0.72
+
+        raw_powers.append(max(10.0, power))
+        final_score = power * random.uniform(0.93, 1.07)
+        scored.append((final_score, gate_idx, ent, eff, events))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+
+    total_p = sum(raw_powers) or 1.0
+    odds_by_horse_id: Dict[str, float] = {}
+    for idx, ent in enumerate(entries):
+        win_prob = max(0.03, min(0.65, raw_powers[idx] / total_p))
+        odds_by_horse_id[ent.horse.id] = round(max(1.2, 0.82 / win_prob), 1)
+
+    prize_table = {
+        1: course.prize_1st,
+        2: int(course.prize_1st * 0.40),
+        3: int(course.prize_1st * 0.25),
+        4: int(course.prize_1st * 0.14),
+        5: int(course.prize_1st * 0.08),
+    }
+
+    runners: List[RunnerResult] = []
+    for rank_idx, (_, gate_no, ent, eff, events) in enumerate(scored, start=1):
+        h = ent.horse
+        j = ent.jockey
+        prize = prize_table.get(rank_idx, 0)
+
+        if not h.is_npc:
+            h.total_prize += prize
+            if rank_idx == 1:
+                h.wins += 1
+                if course.is_stakes:
+                    h.stakes_wins += 1
+            promo = _apply_class_result(h, rank_idx)
+            if promo:
+                events.append(promo)
+
+            if not j.is_npc:
+                j.grow_on_own_horse(
+                    horse_style=ent.chosen_style,
+                    is_stakes=course.is_stakes,
+                    finished_top3=(rank_idx <= 3),
+                )
+
+            if eff.allow_condition_change:
+                delta = random.choice([-1, 0, 0, 1])
+                if rank_idx == 1 and random.random() < 0.5:
+                    delta = max(delta, 1)
+                h.condition = h.condition.shifted(delta)
+
+        owner_label = f"馬主#{h.owner_id}" if not h.is_npc and h.owner_id is not None else "NPC"
+        runners.append(
+            RunnerResult(
+                rank=rank_idx,
+                gate_no=gate_no,
+                horse_id=h.id,
+                horse_name=h.name,
+                owner_label=owner_label,
+                jockey_name=j.name,
+                chosen_style=ent.chosen_style,
+                odds=odds_by_horse_id.get(h.id, 10.0),
+                prize=prize,
+                events=events,
+                triggered_skills=list(eff.triggered_skills),
+            )
+        )
+
+    winner = runners[0]
+    commentary = [
+        f"{course.name}（{course.venue}・{course.surface}{course.distance}m）は{pace}で進行。",
+        f"勝ったのは {winner.horse_name}（鞍上：{winner.jockey_name}・単勝{winner.odds}倍）！",
+    ]
+    return RaceResult(course=course, pace=pace, commentary=commentary, runners=runners)
+
+
+def _apply_even_month_menu(horse: Horse, month: int) -> Optional[str]:
+    """偶数月（2, 4, 6, 8, 10, 12月）の育成メニュー反映"""
+    if month % 2 != 0 or horse.retired or horse.is_npc:
+        return None
+
+    menu = horse.training_menu
+    if menu == EvenMonthMenu.SPEED_FOCUS:
+        horse.speed = round(min(99.0, horse.speed + random.uniform(0.8, 1.8)), 1)
+        return f"{horse.name}：{menu.value}でスピード上昇（現在 {horse.speed}）"
+    if menu == EvenMonthMenu.SUSTAIN_FOCUS:
+        horse.sustain = round(min(99.0, horse.sustain + random.uniform(0.8, 1.8)), 1)
+        return f"{horse.name}：{menu.value}で持続力上昇（現在 {horse.sustain}）"
+    if menu == EvenMonthMenu.BURST_FOCUS:
+        horse.burst = round(min(99.0, horse.burst + random.uniform(0.8, 1.8)), 1)
+        return f"{horse.name}：{menu.value}で瞬発力上昇（現在 {horse.burst}）"
+    if menu == EvenMonthMenu.BALANCE_UP:
+        horse.speed = round(min(99.0, horse.speed + random.uniform(0.4, 1.0)), 1)
+        horse.sustain = round(min(99.0, horse.sustain + random.uniform(0.4, 1.0)), 1)
+        horse.burst = round(min(99.0, horse.burst + random.uniform(0.4, 1.0)), 1)
+        return f"{horse.name}：{menu.value}で全能力がバランス良く成長"
+    if menu == EvenMonthMenu.STAMINA_CARE:
+        horse.stamina_hp = round(min(horse.max_stamina_hp, horse.stamina_hp + 25.0), 1)
+        horse.condition = horse.condition.shifted(1)
+        return f"{horse.name}：{menu.value}で体力回復＆調子アップ（体力 {horse.stamina_hp}/{horse.max_stamina_hp}）"
+    return None
+
+
+def _apply_growth_curve(horse: Horse) -> Optional[str]:
+    """成長型（早熟・普通・晩成・超晩成）に応じた加齢・成長カーブ"""
+    if horse.retired or horse.is_npc:
+        return None
+
+    gt = horse.growth_type
+    peak = gt.peak_age
+
+    if horse.age <= peak:
+        gain_mult = 1.25 if gt in (GrowthType.LATE, GrowthType.SUPER_LATE) else 1.0
+    else:
+        gain_mult = 0.45 if gt == GrowthType.EARLY else 0.75
+
+    horse.speed = round(min(99.0, horse.speed + 0.5 * gain_mult), 1)
+    horse.sustain = round(min(99.0, horse.sustain + 0.5 * gain_mult), 1)
+    horse.burst = round(min(99.0, horse.burst + 0.5 * gain_mult), 1)
+    return None
+
+
+def process_end_of_month(horses: List[Horse], finished_month: int) -> List[str]:
+    """月末処理（偶数月メニュー・成長型成長・12月終了時の加齢と9歳引退判定）"""
+    logs: List[str] = []
+    for h in horses:
+        if h.is_npc or h.retired:
+            continue
+
+        menu_log = _apply_even_month_menu(h, finished_month)
+        if menu_log:
+            logs.append(menu_log)
+
+        growth_log = _apply_growth_curve(h)
+        if growth_log:
+            logs.append(growth_log)
+
+        if finished_month == 12:
+            h.age += 1
+            if h.age > 9:
+                h.retired = True
+                h.retire_reason = "9歳終了による強制引退"
+                logs.append(f"{h.name} は9歳シーズンを終え引退となりました。")
+            else:
+                logs.append(f"{h.name} が {h.age}歳になりました。")
+
+    return logs
