@@ -87,12 +87,18 @@ class GameState:
                 is_npc=False,
                 sex="牡",
                 age=3,
-                horse_class="新馬・未勝利",
+                horse_class="新馬",
                 best_style="先行",
-                distance_apt=1800,
+                distance_apt=1700,
+                distance_min=1400,
+                distance_max=2000,
                 speed=74.0,
                 sustain=70.0,
                 burst=68.0,
+                max_stamina_hp=105.0,
+                stamina_hp=105.0,
+                sire_name="ファーストシアー",
+                dam_name="ファーストクイーン",
             )
         ]
 
@@ -160,6 +166,40 @@ def _build_races_payload(summary: Optional[WeekSummary]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _build_horses_detail_payload(horses: List[Horse]) -> str:
+    items = {}
+    for h in horses:
+        if h.is_npc:
+            continue
+        items[h.id] = {
+            "id": h.id,
+            "name": h.name,
+            "sex": h.sex,
+            "age": h.age,
+            "retired": h.retired,
+            "horse_class": h.horse_class,
+            "growth_type": f"{h.growth_type.value}（ピーク{h.growth_type.peak_age}歳）",
+            "best_style": h.best_style,
+            "distance_range": f"{h.distance_min}m 〜 {h.distance_max}m（前後100mまで許容）",
+            "speed": h.speed,
+            "sustain": h.sustain,
+            "burst": h.burst,
+            "stamina_hp": h.stamina_hp,
+            "max_stamina_hp": h.max_stamina_hp,
+            "condition": h.condition.value,
+            "wins": h.wins,
+            "stakes_wins": h.stakes_wins,
+            "total_prize": f"{h.total_prize:,}円",
+            "sire_name": h.sire_name,
+            "dam_name": h.dam_name,
+            "training_menu": h.training_menu.value,
+            "pace_aptitude": h.pace_aptitude.value if h.retired else "非公開（引退後に判明）",
+            "venue_aptitude": h.venue_aptitude.value if h.retired else "非公開（引退後に判明）",
+            "retire_reason": h.retire_reason or "-",
+        }
+    return json.dumps(items, ensure_ascii=False)
+
+
 @app.route("/")
 def index():
     cur_week = STATE.clock.total_weeks
@@ -210,6 +250,7 @@ def index():
         train_plans=JOCKEY_TRAIN_PLANS,
         train_cooldown=train_cooldown,
         races_json=_build_races_payload(STATE.last_week_summary),
+        horses_detail_json=_build_horses_detail_payload(STATE.horses),
     )
 
 
@@ -251,7 +292,7 @@ def register_race():
 
         week_tag = "今週" if target_week == STATE.clock.total_weeks else "来週"
         STATE.messages.append(
-            f"[{week_tag}] 第{race_no}Rに {horse.name}（騎手:{jockey.name} / 脚質:{chosen_style}）を登録しました。"
+            f"[{week_tag}] 第{race_no}Rに {horse.name}（騎手:{jockey.name} / 作戦:{chosen_style}）を登録しました。"
         )
         if warn:
             STATE.messages.append(warn)
@@ -407,19 +448,26 @@ def breed_route():
             is_npc=False,
             sex=foal.sex,
             age=foal.age,
-            horse_class="新馬・未勝利",
+            horse_class="新馬",
             best_style=foal.best_style,
             distance_apt=foal.distance_apt,
+            distance_min=foal.distance_min,
+            distance_max=foal.distance_max,
             speed=foal.speed,
             sustain=foal.sustain,
             burst=foal.burst,
+            max_stamina_hp=foal.max_stamina_hp,
+            stamina_hp=foal.max_stamina_hp,
+            sire_name=foal.sire_name,
+            dam_name=foal.dam_name,
             growth_type=foal.growth_type,
             condition=Condition.NORMAL,
         )
         STATE.horses.append(new_horse)
         STATE.messages.append(
             f"新馬「{new_horse.name}」（{new_horse.sex}/{new_horse.age}歳/成長:{foal.growth_type.value}/"
-            f"距離:{foal.distance_apt}m/遺伝:{foal.gene_rank.value}/適性:{new_horse.best_style}）が誕生！"
+            f"距離:{foal.distance_min}〜{foal.distance_max}m/体力:{foal.max_stamina_hp}/"
+            f"遺伝:{foal.gene_rank.value}/適性:{new_horse.best_style}）が誕生！"
         )
 
     return redirect(url_for("index"))
