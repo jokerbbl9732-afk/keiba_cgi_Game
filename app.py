@@ -19,14 +19,18 @@ from broodmare import (
     select_initial_setup,
 )
 from game_loop import (
+    CompletedWeekEvent,
     GameClock,
     RidePriorityMode,
+    ScheduleRuntime,
     Stallion,
     WeekSummary,
     check_consecutive_week_warning,
     create_default_week_courses,
+    describe_next_schedule,
     retire_horse,
-    run_one_week,
+    run_one_week_manual,
+    sync_auto_schedule,
 )
 from jockey import (
     Condition,
@@ -39,7 +43,7 @@ from jockey import (
     roll_skill_gacha,
     value_to_rank,
 )
-from race_engine import ALL_STYLES, EvenMonthMenu, Horse, RaceEntry
+from race_engine import ALL_STYLES, EvenMonthMenu, Horse, RaceEntry, RaceResult
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "cgi-keiba-dev-secret-key")
@@ -90,6 +94,7 @@ class OwnerViewState:
 class WorldState:
     def __init__(self) -> None:
         self.clock = GameClock(year=1, month=1, week_in_month=1, total_weeks=1)
+        self.schedule = ScheduleRuntime(active_week_no=1)
         self.npc_jockeys: List[Jockey] = create_npc_jockeys()
         self.stallions: List[Stallion] = [
             Stallion(
@@ -203,6 +208,69 @@ class WorldState:
             _all_horses=self.horses,
         )
 
+    def _apply_completed_events(self, events: List[CompletedWeekEvent]) -> None:
+        if not events:
+            return
+
+        earned_by_owner: Dict[int, int] = {}
+        for ev in events:
+            self.last_week_summary = ev.summary
+            for horse_id, prize in ev.prize_by_horse_id.items():
+                h_obj = self.find_horse(horse_id)
+                if h_obj and h_obj.owner_id is not None:
+                    earned_by_owner[h_obj.owner_id] = (
+                        earned_by_owner.get(h_obj.owner_id, 0) + prize
+                    )
+
+            for oid, earned in earned_by_owner.items():
+                acc = self.get_owner(oid)
+                if acc:
+                    acc.funds += earned
+                    acc.messages.append(
+                        f"[{ev.summary.clock_label}] のレースで賞金 {earned:,}円 を獲得しました！"
+                    )
+            earned_by_owner.clear()
+
+            if ev.summary.month_logs:
+                for acc in self.owners.values():
+                    acc.messages.extend(ev.summary.month_logs)
+
+    def sync_time(self) -> None:
+        ref_owner = next(iter(self.owners.values()), None)
+        priority = ref_owner.ride_priority if ref_owner else RidePriorityMode.FIRST_COME
+        broodmares_pool: List[Broodmare] = []
+        for acc in self.owners.values():
+            broodmares_pool.extend(acc.broodmares)
+
+        events = sync_auto_schedule(
+            clock=self.clock,
+            horses=self.horses,
+            entries_by_week=self.entries_by_week,
+            broodmares=broodmares_pool,
+            stallions=self.stallions,
+            runtime=self.schedule,
+            npc_jockeys=self.npc_jockeys,
+            ride_priority=priority,
+        )
+        self._apply_completed_events(events)
+
+    def advance_week_manually(self, actor: OwnerAccount) -> None:
+        broodmares_pool: List[Broodmare] = []
+        for acc in self.owners.values():
+            broodmares_pool.extend(acc.broodmares)
+
+        event = run_one_week_manual(
+            clock=self.clock,
+            horses=self.horses,
+            entries_by_week=self.entries_by_week,
+            broodmares=broodmares_pool,
+            stallions=self.stallions,
+            runtime=self.schedule,
+            npc_jockeys=self.npc_jockeys,
+            ride_priority=actor.ride_priority,
+        )
+        self._apply_completed_events([event])
+
 
 WORLD = WorldState()
 
@@ -217,11 +285,9 @@ def current_owner() -> Optional[OwnerAccount]:
     return owner
 
 
-def _build_races_payload(summary: Optional[WeekSummary]) -> str:
-    if not summary:
-        return "[]"
+def _serialize_race_results(results: List[RaceResult]) -> List[dict]:
     payload = []
-    for r in summary.race_results:
+    for r in results:
         payload.append(
             {
                 "race_no": r.course.race_no,
@@ -249,7 +315,18 @@ def _build_races_payload(summary: Optional[WeekSummary]) -> str:
                 ],
             }
         )
-    return json.dumps(payload, ensure_ascii=False)
+    return payload
+
+
+def _build_races_payload(
+    summary: Optional[WeekSummary],
+    partial_results: Optional[List[RaceResult]] = None,
+) -> str:
+    if partial_results:
+        return json.dumps(_serialize_race_results(partial_results), ensure_ascii=False)
+    if not summary:
+        return "[]"
+    return json.dumps(_serialize_race_results(summary.race_results), ensure_ascii=False)
 
 
 def _build_horses_detail_payload(horses: List[Horse], owners: Dict[int, OwnerAccount]) -> str:
@@ -291,6 +368,7 @@ def _build_horses_detail_payload(horses: List[Horse], owners: Dict[int, OwnerAcc
 
 @app.route("/login", methods=["GET", "POST"])
 def login_route():
+    WORLD.sync_time()
     error: Optional[str] = None
     if request.method == "POST":
         username = request.form.get("username", "").strip()
@@ -322,6 +400,7 @@ def logout_route():
 
 @app.route("/")
 def index():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -355,6 +434,12 @@ def index():
     ]
 
     train_cooldown = owner.player_jockey.remaining_train_cooldown(WORLD.clock.total_weeks)
+    next_schedule_text = describe_next_schedule(WORLD.clock, WORLD.schedule)
+    partial_results = (
+        WORLD.schedule.partial_results
+        if WORLD.schedule.active_week_no == cur_week and WORLD.schedule.partial_results
+        else None
+    )
 
     return render_template(
         "index.html",
@@ -374,13 +459,15 @@ def index():
         stat_labels=JOCKEY_STAT_LABELS,
         train_plans=JOCKEY_TRAIN_PLANS,
         train_cooldown=train_cooldown,
-        races_json=_build_races_payload(WORLD.last_week_summary),
+        next_schedule_text=next_schedule_text,
+        races_json=_build_races_payload(WORLD.last_week_summary, partial_results=partial_results),
         horses_detail_json=_build_horses_detail_payload(WORLD.horses, WORLD.owners),
     )
 
 
 @app.route("/set_ride_priority", methods=["POST"])
 def set_ride_priority_route():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -396,6 +483,7 @@ def set_ride_priority_route():
 
 @app.route("/register_race", methods=["POST"])
 def register_race():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -407,6 +495,11 @@ def register_race():
         return redirect(url_for("index"))
 
     race_no = int(request.form["race_no"])
+    if target_week == WORLD.clock.total_weeks and WORLD.schedule.active_week_no == WORLD.clock.total_weeks:
+        if race_no <= WORLD.schedule.next_race_index:
+            owner.messages.append(f"今週の第{race_no}Rはすでに発走済みのため登録できません。")
+            return redirect(url_for("index"))
+
     horse_id = request.form["horse_id"]
     jockey_id = request.form["jockey_id"]
     chosen_style = request.form["chosen_style"]
@@ -434,6 +527,7 @@ def register_race():
 
 @app.route("/cancel_registration", methods=["POST"])
 def cancel_registration_route():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -462,47 +556,18 @@ def cancel_registration_route():
 
 @app.route("/advance_week", methods=["POST"])
 def advance_week():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
 
-    executed_week = WORLD.clock.total_weeks
-    week_entries = WORLD.entries_by_week.pop(executed_week, {})
-
-    summary = run_one_week(
-        clock=WORLD.clock,
-        horses=WORLD.horses,
-        entries_by_race_no=week_entries,
-        broodmares=owner.broodmares,
-        stallions=WORLD.stallions,
-        npc_jockeys=WORLD.npc_jockeys,
-        ride_priority=owner.ride_priority,
-    )
-    WORLD.last_week_summary = summary
-
-    earned_by_owner: Dict[int, int] = {}
-    for r in summary.race_results:
-        for runner in r.runners:
-            if runner.prize > 0 and not runner.owner_label == "NPC":
-                h_obj = WORLD.find_horse(runner.horse_id)
-                if h_obj and h_obj.owner_id is not None:
-                    earned_by_owner[h_obj.owner_id] = earned_by_owner.get(h_obj.owner_id, 0) + runner.prize
-
-    for oid, earned in earned_by_owner.items():
-        acc = WORLD.get_owner(oid)
-        if acc:
-            acc.funds += earned
-            acc.messages.append(f"今週のレースで賞金 {earned:,}円 を獲得しました！")
-
-    if summary.month_logs:
-        for acc in WORLD.owners.values():
-            acc.messages.extend(summary.month_logs)
-
+    WORLD.advance_week_manually(owner)
     return redirect(url_for("index"))
 
 
 @app.route("/train_jockey", methods=["POST"])
 def train_jockey_route():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -529,6 +594,7 @@ def train_jockey_route():
 
 @app.route("/skill_gacha", methods=["POST"])
 def skill_gacha_route():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -558,6 +624,7 @@ def skill_gacha_route():
 
 @app.route("/set_menu/<horse_id>", methods=["POST"])
 def set_menu_route(horse_id: str):
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -572,6 +639,7 @@ def set_menu_route(horse_id: str):
 
 @app.route("/retire_horse/<horse_id>", methods=["POST"])
 def retire_horse_route(horse_id: str):
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -585,6 +653,7 @@ def retire_horse_route(horse_id: str):
 
 @app.route("/breed", methods=["POST"])
 def breed_route():
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
@@ -647,6 +716,7 @@ def breed_route():
 
 @app.route("/change_gene/<horse_id>", methods=["POST"])
 def change_gene_route(horse_id: str):
+    WORLD.sync_time()
     owner = current_owner()
     if owner is None:
         return redirect(url_for("login_route"))
