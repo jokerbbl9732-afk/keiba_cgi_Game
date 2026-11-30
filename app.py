@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from broodmare import (
     Broodmare,
@@ -39,30 +42,55 @@ from jockey import (
 from race_engine import ALL_STYLES, EvenMonthMenu, Horse, RaceEntry
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "cgi-keiba-dev-secret-key")
 
 
-class GameState:
+@dataclass
+class OwnerAccount:
+    owner_id: int
+    username: str
+    password_hash: str
+    funds: int
+    player_jockey: Jockey
+    broodmares: List[Broodmare] = field(default_factory=list)
+    messages: List[str] = field(default_factory=list)
+    ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME
+
+
+@dataclass
+class OwnerViewState:
+    """テンプレート互換のための馬主視点ビュー"""
+    owner_id: int
+    owner_name: str
+    funds: int
+    broodmares: List[Broodmare]
+    stallions: List[Stallion]
+    player_jockey: Jockey
+    npc_jockeys: List[Jockey]
+    ride_priority: RidePriorityMode
+    messages: List[str]
+    _all_horses: List[Horse]
+
+    def active_horses(self) -> List[Horse]:
+        return [
+            h for h in self._all_horses
+            if not h.is_npc and not h.retired and h.owner_id == self.owner_id
+        ]
+
+    def retired_horses(self) -> List[Horse]:
+        return [
+            h for h in self._all_horses
+            if not h.is_npc and h.retired and h.owner_id == self.owner_id
+        ]
+
+    def available_jockeys(self) -> List[Jockey]:
+        return [self.player_jockey] + self.npc_jockeys
+
+
+class WorldState:
     def __init__(self) -> None:
-        self.owner_id: int = 1
         self.clock = GameClock(year=1, month=1, week_in_month=1, total_weeks=1)
-        self.ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME
         self.npc_jockeys: List[Jockey] = create_npc_jockeys()
-        self.player_jockey = Jockey(
-            id="pj_1",
-            name="自厩舎騎手",
-            is_npc=False,
-            owner_id=self.owner_id,
-            nige=65.0,
-            senkou=65.0,
-            sashi=62.0,
-            oikomi=60.0,
-            skill_desc="自馬騎乗で4脚質が成長",
-        )
-
-        starters = create_starter_broodmares()
-        funds, starter_bm = select_initial_setup(starters[1])
-        self.funds: int = funds
-        self.broodmares: List[Broodmare] = [starter_bm] if starter_bm else []
         self.stallions: List[Stallion] = [
             Stallion(
                 id="sire_base_1",
@@ -78,57 +106,115 @@ class GameState:
                 stud_fee=5_000_000,
             )
         ]
-
-        self.horses: List[Horse] = [
-            Horse(
-                id="h_init_1",
-                name="ファーストランナー",
-                owner_id=self.owner_id,
-                is_npc=False,
-                sex="牡",
-                age=3,
-                horse_class="新馬",
-                best_style="先行",
-                distance_apt=1700,
-                distance_min=1400,
-                distance_max=2000,
-                speed=74.0,
-                sustain=70.0,
-                burst=68.0,
-                max_stamina_hp=105.0,
-                stamina_hp=105.0,
-                sire_name="ファーストシアー",
-                dam_name="ファーストクイーン",
-            )
-        ]
-
+        self.horses: List[Horse] = []
         self.entries_by_week: Dict[int, Dict[int, List[RaceEntry]]] = {}
         self.last_week_summary: Optional[WeekSummary] = None
-        self.messages: List[str] = ["1億円からスタートし、繁殖牝馬（3,000万円）を確保しました。"]
 
-    def active_horses(self) -> List[Horse]:
-        return [h for h in self.horses if not h.is_npc and not h.retired]
+        self.owners: Dict[int, OwnerAccount] = {}
+        self.username_to_id: Dict[str, int] = {}
+        self._next_owner_id: int = 1
 
-    def retired_horses(self) -> List[Horse]:
-        return [h for h in self.horses if not h.is_npc and h.retired]
+    def create_owner(self, username: str, password: str) -> OwnerAccount:
+        owner_id = self._next_owner_id
+        self._next_owner_id += 1
 
-    def available_jockeys(self) -> List[Jockey]:
-        return [self.player_jockey] + self.npc_jockeys
+        starters = create_starter_broodmares()
+        _, starter_bm = select_initial_setup(starters[1])
+        initial_funds: int = 100_000_000
+
+        player_jockey = Jockey(
+            id=f"pj_{owner_id}_{uuid.uuid4().hex[:4]}",
+            name=f"{username}専属騎手",
+            is_npc=False,
+            owner_id=owner_id,
+            nige=65.0,
+            senkou=65.0,
+            sashi=62.0,
+            oikomi=60.0,
+            skill_desc="自馬騎乗で4脚質が成長",
+        )
+
+        starter_horse = Horse(
+            id=f"h_{owner_id}_{uuid.uuid4().hex[:6]}",
+            name=f"{username}号",
+            owner_id=owner_id,
+            is_npc=False,
+            sex="牡",
+            age=3,
+            horse_class="新馬",
+            best_style="先行",
+            distance_apt=1700,
+            distance_min=1400,
+            distance_max=2000,
+            speed=74.0,
+            sustain=70.0,
+            burst=68.0,
+            max_stamina_hp=105.0,
+            stamina_hp=105.0,
+            sire_name="ファーストシアー",
+            dam_name="ファーストクイーン",
+        )
+        self.horses.append(starter_horse)
+
+        account = OwnerAccount(
+            owner_id=owner_id,
+            username=username,
+            password_hash=generate_password_hash(password),
+            funds=initial_funds,
+            player_jockey=player_jockey,
+            broodmares=[starter_bm] if starter_bm else [],
+            messages=[
+                f"馬主「{username}」として登録しました！資金1億円・現役馬1頭・繁殖牝馬1頭からスタートです。"
+            ],
+        )
+        self.owners[owner_id] = account
+        self.username_to_id[username] = owner_id
+        return account
+
+    def get_owner(self, owner_id: Optional[int]) -> Optional[OwnerAccount]:
+        if owner_id is None:
+            return None
+        return self.owners.get(owner_id)
 
     def find_horse(self, horse_id: str) -> Optional[Horse]:
         return next((h for h in self.horses if h.id == horse_id), None)
 
-    def find_jockey(self, jockey_id: str) -> Optional[Jockey]:
-        return next((j for j in self.available_jockeys() if j.id == jockey_id), None)
+    def find_jockey(self, owner: OwnerAccount, jockey_id: str) -> Optional[Jockey]:
+        pool = [owner.player_jockey] + self.npc_jockeys
+        return next((j for j in pool if j.id == jockey_id), None)
 
-    def find_broodmare(self, bm_id: str) -> Optional[Broodmare]:
-        return next((b for b in self.broodmares if b.id == bm_id), None)
+    def find_broodmare(self, owner: OwnerAccount, bm_id: str) -> Optional[Broodmare]:
+        return next((b for b in owner.broodmares if b.id == bm_id), None)
 
     def find_stallion(self, st_id: str) -> Optional[Stallion]:
         return next((s for s in self.stallions if s.id == st_id), None)
 
+    def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
+        return OwnerViewState(
+            owner_id=owner.owner_id,
+            owner_name=owner.username,
+            funds=owner.funds,
+            broodmares=owner.broodmares,
+            stallions=self.stallions,
+            player_jockey=owner.player_jockey,
+            npc_jockeys=self.npc_jockeys,
+            ride_priority=owner.ride_priority,
+            messages=owner.messages,
+            _all_horses=self.horses,
+        )
 
-STATE = GameState()
+
+WORLD = WorldState()
+
+
+def current_owner() -> Optional[OwnerAccount]:
+    raw_id = session.get("owner_id")
+    if raw_id is None:
+        return None
+    owner = WORLD.get_owner(int(raw_id))
+    if owner is None:
+        session.pop("owner_id", None)
+    return owner
 
 
 def _build_races_payload(summary: Optional[WeekSummary]) -> str:
@@ -166,14 +252,17 @@ def _build_races_payload(summary: Optional[WeekSummary]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-def _build_horses_detail_payload(horses: List[Horse]) -> str:
+def _build_horses_detail_payload(horses: List[Horse], owners: Dict[int, OwnerAccount]) -> str:
     items = {}
     for h in horses:
         if h.is_npc:
             continue
+        owner_acc = owners.get(h.owner_id) if h.owner_id is not None else None
+        owner_text = owner_acc.username if owner_acc else (f"馬主#{h.owner_id}" if h.owner_id else "-")
         items[h.id] = {
             "id": h.id,
             "name": h.name,
+            "owner_name": owner_text,
             "sex": h.sex,
             "age": h.age,
             "retired": h.retired,
@@ -200,16 +289,52 @@ def _build_horses_detail_payload(horses: List[Horse]) -> str:
     return json.dumps(items, ensure_ascii=False)
 
 
+@app.route("/login", methods=["GET", "POST"])
+def login_route():
+    error: Optional[str] = None
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        if not username or not password:
+            error = "馬主名とパスワードの両方を入力してください。"
+        else:
+            existing_id = WORLD.username_to_id.get(username)
+            if existing_id is not None:
+                acc = WORLD.owners[existing_id]
+                if check_password_hash(acc.password_hash, password):
+                    session["owner_id"] = acc.owner_id
+                    return redirect(url_for("index"))
+                error = "パスワードが一致しません。"
+            else:
+                acc = WORLD.create_owner(username=username, password=password)
+                session["owner_id"] = acc.owner_id
+                return redirect(url_for("index"))
+
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout", methods=["POST", "GET"])
+def logout_route():
+    session.pop("owner_id", None)
+    return redirect(url_for("login_route"))
+
+
 @app.route("/")
 def index():
-    cur_week = STATE.clock.total_weeks
-    _, next_month, next_week_in_month, next_week_total = STATE.clock.next_week_info()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
 
-    this_week_courses = create_default_week_courses(STATE.clock.month, STATE.clock.week_in_month)
+    view_state = WORLD.build_owner_view(owner)
+    cur_week = WORLD.clock.total_weeks
+    _, next_month, next_week_in_month, next_week_total = WORLD.clock.next_week_info()
+
+    this_week_courses = create_default_week_courses(WORLD.clock.month, WORLD.clock.week_in_month)
     next_week_courses = create_default_week_courses(next_month, next_week_in_month)
 
-    this_week_entries = STATE.entries_by_week.get(cur_week, {})
-    next_week_entries = STATE.entries_by_week.get(next_week_total, {})
+    this_week_entries = WORLD.entries_by_week.get(cur_week, {})
+    next_week_entries = WORLD.entries_by_week.get(next_week_total, {})
 
     jockey_rows = [
         {
@@ -226,17 +351,17 @@ def index():
             "oikomi_val": j.oikomi,
             "skill_desc": j.skill_desc or ("自馬騎乗で4脚質が成長" if not j.is_npc else ""),
         }
-        for j in STATE.available_jockeys()
+        for j in view_state.available_jockeys()
     ]
 
-    train_cooldown = STATE.player_jockey.remaining_train_cooldown(STATE.clock.total_weeks)
+    train_cooldown = owner.player_jockey.remaining_train_cooldown(WORLD.clock.total_weeks)
 
     return render_template(
         "index.html",
-        state=STATE,
+        state=view_state,
         cur_week=cur_week,
         next_week_total=next_week_total,
-        next_week_label=STATE.clock.next_week_label(),
+        next_week_label=WORLD.clock.next_week_label(),
         this_week_courses=this_week_courses,
         next_week_courses=next_week_courses,
         this_week_entries=this_week_entries,
@@ -249,17 +374,21 @@ def index():
         stat_labels=JOCKEY_STAT_LABELS,
         train_plans=JOCKEY_TRAIN_PLANS,
         train_cooldown=train_cooldown,
-        races_json=_build_races_payload(STATE.last_week_summary),
-        horses_detail_json=_build_horses_detail_payload(STATE.horses),
+        races_json=_build_races_payload(WORLD.last_week_summary),
+        horses_detail_json=_build_horses_detail_payload(WORLD.horses, WORLD.owners),
     )
 
 
 @app.route("/set_ride_priority", methods=["POST"])
 def set_ride_priority_route():
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
     mode_val = request.form.get("ride_priority", "")
     try:
-        STATE.ride_priority = RidePriorityMode(mode_val)
-        STATE.messages.append(f"騎乗順（競合時の優先ルール）を「{STATE.ride_priority.value}順」に変更しました。")
+        owner.ride_priority = RidePriorityMode(mode_val)
+        owner.messages.append(f"騎乗順（競合時の優先ルール）を「{owner.ride_priority.value}順」に変更しました。")
     except ValueError:
         pass
     return redirect(url_for("index"))
@@ -267,10 +396,14 @@ def set_ride_priority_route():
 
 @app.route("/register_race", methods=["POST"])
 def register_race():
-    target_week = int(request.form.get("target_week", STATE.clock.total_weeks))
-    allowed_weeks = {STATE.clock.total_weeks, STATE.clock.total_weeks + 1}
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    target_week = int(request.form.get("target_week", WORLD.clock.total_weeks))
+    allowed_weeks = {WORLD.clock.total_weeks, WORLD.clock.total_weeks + 1}
     if target_week not in allowed_weeks:
-        STATE.messages.append("登録できるのは今週と来週（2週間分）までです。")
+        owner.messages.append("登録できるのは今週と来週（2週間分）までです。")
         return redirect(url_for("index"))
 
     race_no = int(request.form["race_no"])
@@ -278,157 +411,196 @@ def register_race():
     jockey_id = request.form["jockey_id"]
     chosen_style = request.form["chosen_style"]
 
-    horse = STATE.find_horse(horse_id)
-    jockey = STATE.find_jockey(jockey_id)
-    if horse and not horse.retired and jockey and chosen_style in ALL_STYLES:
-        warn = check_consecutive_week_warning(STATE.entries_by_week, target_week, horse)
+    horse = WORLD.find_horse(horse_id)
+    jockey = WORLD.find_jockey(owner, jockey_id)
+    if horse and horse.owner_id == owner.owner_id and not horse.retired and jockey and chosen_style in ALL_STYLES:
+        warn = check_consecutive_week_warning(WORLD.entries_by_week, target_week, horse)
         entry = RaceEntry(
             horse=horse,
             jockey=jockey,
             chosen_style=chosen_style,
         )
-        week_map = STATE.entries_by_week.setdefault(target_week, {})
+        week_map = WORLD.entries_by_week.setdefault(target_week, {})
         week_map.setdefault(race_no, []).append(entry)
 
-        week_tag = "今週" if target_week == STATE.clock.total_weeks else "来週"
-        STATE.messages.append(
+        week_tag = "今週" if target_week == WORLD.clock.total_weeks else "来週"
+        owner.messages.append(
             f"[{week_tag}] 第{race_no}Rに {horse.name}（騎手:{jockey.name} / 作戦:{chosen_style}）を登録しました。"
         )
         if warn:
-            STATE.messages.append(warn)
+            owner.messages.append(warn)
     return redirect(url_for("index"))
 
 
 @app.route("/cancel_registration", methods=["POST"])
 def cancel_registration_route():
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
     target_week = int(request.form["target_week"])
     race_no = int(request.form["race_no"])
     idx = int(request.form["idx"])
 
-    week_map = STATE.entries_by_week.get(target_week, {})
+    week_map = WORLD.entries_by_week.get(target_week, {})
     r_list = week_map.get(race_no, [])
     if 0 <= idx < len(r_list):
+        target_entry = r_list[idx]
+        if target_entry.horse.owner_id != owner.owner_id:
+            owner.messages.append("他の馬主の登録馬は取り消せません。")
+            return redirect(url_for("index"))
+
         removed = r_list.pop(idx)
         if not r_list:
             week_map.pop(race_no, None)
         if not week_map:
-            STATE.entries_by_week.pop(target_week, None)
-        week_tag = "今週" if target_week == STATE.clock.total_weeks else "来週"
-        STATE.messages.append(f"[{week_tag}] 第{race_no}Rの {removed.horse.name} の登録を取り消しました。")
+            WORLD.entries_by_week.pop(target_week, None)
+        week_tag = "今週" if target_week == WORLD.clock.total_weeks else "来週"
+        owner.messages.append(f"[{week_tag}] 第{race_no}Rの {removed.horse.name} の登録を取り消しました。")
     return redirect(url_for("index"))
 
 
 @app.route("/advance_week", methods=["POST"])
 def advance_week():
-    executed_week = STATE.clock.total_weeks
-    week_entries = STATE.entries_by_week.pop(executed_week, {})
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    executed_week = WORLD.clock.total_weeks
+    week_entries = WORLD.entries_by_week.pop(executed_week, {})
 
     summary = run_one_week(
-        clock=STATE.clock,
-        horses=STATE.horses,
+        clock=WORLD.clock,
+        horses=WORLD.horses,
         entries_by_race_no=week_entries,
-        broodmares=STATE.broodmares,
-        stallions=STATE.stallions,
-        npc_jockeys=STATE.npc_jockeys,
-        ride_priority=STATE.ride_priority,
+        broodmares=owner.broodmares,
+        stallions=WORLD.stallions,
+        npc_jockeys=WORLD.npc_jockeys,
+        ride_priority=owner.ride_priority,
     )
-    STATE.last_week_summary = summary
+    WORLD.last_week_summary = summary
 
-    earned = 0
+    earned_by_owner: Dict[int, int] = {}
     for r in summary.race_results:
         for runner in r.runners:
-            if runner.owner_label == f"馬主#{STATE.owner_id}" and runner.prize > 0:
-                earned += runner.prize
-    if earned > 0:
-        STATE.funds += earned
-        STATE.messages.append(f"今週のレースで賞金 {earned:,}円 を獲得しました！")
+            if runner.prize > 0 and not runner.owner_label == "NPC":
+                h_obj = WORLD.find_horse(runner.horse_id)
+                if h_obj and h_obj.owner_id is not None:
+                    earned_by_owner[h_obj.owner_id] = earned_by_owner.get(h_obj.owner_id, 0) + runner.prize
+
+    for oid, earned in earned_by_owner.items():
+        acc = WORLD.get_owner(oid)
+        if acc:
+            acc.funds += earned
+            acc.messages.append(f"今週のレースで賞金 {earned:,}円 を獲得しました！")
 
     if summary.month_logs:
-        STATE.messages.extend(summary.month_logs)
+        for acc in WORLD.owners.values():
+            acc.messages.extend(summary.month_logs)
 
     return redirect(url_for("index"))
 
 
 @app.route("/train_jockey", methods=["POST"])
 def train_jockey_route():
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
     stat_key = request.form.get("stat_key", "senkou")
     plan_key = request.form.get("plan_key", "normal")
     plan = JOCKEY_TRAIN_PLANS.get(plan_key, JOCKEY_TRAIN_PLANS["normal"])
     cost = int(plan["cost"])
 
-    if STATE.funds < cost:
-        STATE.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+    if owner.funds < cost:
+        owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
         return redirect(url_for("index"))
 
-    ok, spent, msg = STATE.player_jockey.train_stat(
+    ok, spent, msg = owner.player_jockey.train_stat(
         stat_key=stat_key,
-        current_week=STATE.clock.total_weeks,
+        current_week=WORLD.clock.total_weeks,
         plan_key=plan_key,
     )
     if ok:
-        STATE.funds -= spent
-    STATE.messages.append(msg)
+        owner.funds -= spent
+    owner.messages.append(msg)
     return redirect(url_for("index"))
 
 
 @app.route("/skill_gacha", methods=["POST"])
 def skill_gacha_route():
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
     jockey_id = request.form.get("jockey_id", "")
     gacha_mode = request.form.get("gacha_mode", "random")
-    jockey = STATE.find_jockey(jockey_id)
+    jockey = WORLD.find_jockey(owner, jockey_id)
 
     if not jockey:
-        STATE.messages.append("対象の騎手が見つかりませんでした。")
+        owner.messages.append("対象の騎手が見つかりませんでした。")
         return redirect(url_for("index"))
 
     plus_only = gacha_mode == "plus"
     cost = GACHA_PLUS_COST if plus_only else GACHA_RANDOM_COST
 
-    if STATE.funds < cost:
-        STATE.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+    if owner.funds < cost:
+        owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
         return redirect(url_for("index"))
 
-    STATE.funds -= cost
+    owner.funds -= cost
     picked, msg = roll_skill_gacha(jockey, plus_only=plus_only)
     if picked is None:
-        STATE.funds += cost
-    STATE.messages.append(msg)
+        owner.funds += cost
+    owner.messages.append(msg)
     return redirect(url_for("index"))
 
 
 @app.route("/set_menu/<horse_id>", methods=["POST"])
 def set_menu_route(horse_id: str):
-    horse = STATE.find_horse(horse_id)
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
     menu_val = request.form.get("training_menu", "")
-    if horse:
+    if horse and horse.owner_id == owner.owner_id:
         horse.training_menu = EvenMonthMenu(menu_val)
-        STATE.messages.append(f"{horse.name} の偶数月メニューを「{horse.training_menu.value}」に設定しました。")
+        owner.messages.append(f"{horse.name} の偶数月メニューを「{horse.training_menu.value}」に設定しました。")
     return redirect(url_for("index"))
 
 
 @app.route("/retire_horse/<horse_id>", methods=["POST"])
 def retire_horse_route(horse_id: str):
-    horse = STATE.find_horse(horse_id)
-    if horse:
-        msg = retire_horse(horse, STATE.broodmares, STATE.stallions, force=False)
-        STATE.messages.append(msg)
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
+    if horse and horse.owner_id == owner.owner_id:
+        msg = retire_horse(horse, owner.broodmares, WORLD.stallions, force=False)
+        owner.messages.append(msg)
     return redirect(url_for("index"))
 
 
 @app.route("/breed", methods=["POST"])
 def breed_route():
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
     bm_id = request.form["broodmare_id"]
     st_id = request.form["stallion_id"]
     foal_name = request.form.get("foal_name", "").strip() or f"仔馬_{uuid.uuid4().hex[:4]}"
 
-    dam = STATE.find_broodmare(bm_id)
-    sire = STATE.find_stallion(st_id)
+    dam = WORLD.find_broodmare(owner, bm_id)
+    sire = WORLD.find_stallion(st_id)
     if dam and sire:
-        if STATE.funds < sire.stud_fee:
-            STATE.messages.append("種付け料の資金が不足しています。")
+        if owner.funds < sire.stud_fee:
+            owner.messages.append("種付け料の資金が不足しています。")
             return redirect(url_for("index"))
 
-        STATE.funds -= sire.stud_fee
+        owner.funds -= sire.stud_fee
         foal = breed_foal(
             dam=dam,
             sire_id=sire.id,
@@ -444,7 +616,7 @@ def breed_route():
         new_horse = Horse(
             id=f"h_{uuid.uuid4().hex[:8]}",
             name=foal.name,
-            owner_id=STATE.owner_id,
+            owner_id=owner.owner_id,
             is_npc=False,
             sex=foal.sex,
             age=foal.age,
@@ -463,8 +635,8 @@ def breed_route():
             growth_type=foal.growth_type,
             condition=Condition.NORMAL,
         )
-        STATE.horses.append(new_horse)
-        STATE.messages.append(
+        WORLD.horses.append(new_horse)
+        owner.messages.append(
             f"新馬「{new_horse.name}」（{new_horse.sex}/{new_horse.age}歳/成長:{foal.growth_type.value}/"
             f"距離:{foal.distance_min}〜{foal.distance_max}m/体力:{foal.max_stamina_hp}/"
             f"遺伝:{foal.gene_rank.value}/適性:{new_horse.best_style}）が誕生！"
@@ -475,18 +647,22 @@ def breed_route():
 
 @app.route("/change_gene/<horse_id>", methods=["POST"])
 def change_gene_route(horse_id: str):
-    horse = STATE.find_horse(horse_id)
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
     target_val = request.form.get("target_rank", "")
     cost = 5_000_000
-    if horse:
+    if horse and horse.owner_id == owner.owner_id:
         try:
             target_rank = GeneRank(target_val) if target_val else None
-            STATE.funds, new_rank = change_gene_rank(STATE.funds, cost=cost, target_rank=target_rank)
-            STATE.messages.append(
+            owner.funds, new_rank = change_gene_rank(owner.funds, cost=cost, target_rank=target_rank)
+            owner.messages.append(
                 f"{horse.name} の遺伝ランクを {new_rank.value} に変更しました（-{cost:,}円）。"
             )
         except ValueError as e:
-            STATE.messages.append(str(e))
+            owner.messages.append(str(e))
     return redirect(url_for("index"))
 
 
