@@ -99,6 +99,15 @@
       font-size: 12px;
       padding: 4px 8px;
     }
+    .horse-link {
+      color: #1565c0;
+      font-weight: bold;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .horse-link:hover {
+      color: #0d47a1;
+    }
     .form-col {
       display: flex;
       flex-direction: column;
@@ -146,6 +155,26 @@
       flex-wrap: wrap;
       margin-bottom: 6px;
     }
+    #horse-detail-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 999;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-card {
+      background: #fff;
+      border-radius: 8px;
+      max-width: 520px;
+      width: 100%;
+      padding: 18px 20px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+      max-height: 90vh;
+      overflow-y: auto;
+    }
   </style>
 </head>
 <body>
@@ -169,37 +198,37 @@
     {% endfor %}
   </div>
 
-  <h2>現役所有馬一覧</h2>
+  <h2>現役所有馬一覧（馬名クリックで詳細能力を表示）</h2>
   <div class="panel">
     <table>
       <thead>
         <tr>
-          <th>馬名</th>
-          <th>性別/年齢</th>
-          <th>成長型</th>
+          <th>馬名（詳細）</th>
+          <th>性齢</th>
           <th>クラス</th>
           <th>得意脚質</th>
-          <th>距離適正</th>
-          <th>能力(速/持/瞬)</th>
+          <th>距離適性</th>
           <th>体力</th>
           <th>調子</th>
-          <th>戦績(重賞)</th>
+          <th>戦績</th>
           <th>偶数月メニュー / 操作</th>
         </tr>
       </thead>
       <tbody>
         {% for h in state.active_horses() %}
           <tr>
-            <td><strong>{{ h.name }}</strong></td>
-            <td>{{ h.sex }} / {{ h.age }}歳</td>
-            <td>{{ h.growth_type.value }}（{{ h.growth_type.peak_age }}歳峰）</td>
-            <td>{{ h.horse_class }}</td>
+            <td>
+              <a href="javascript:void(0)" class="horse-link" onclick="openHorseDetail('{{ h.id }}')">
+                {{ h.name }}
+              </a>
+            </td>
+            <td>{{ h.sex }}{{ h.age }}</td>
+            <td><strong>{{ h.horse_class }}</strong></td>
             <td>{{ h.best_style }}</td>
-            <td>{{ h.distance_apt }}m</td>
-            <td>{{ h.speed }} / {{ h.sustain }} / {{ h.burst }}</td>
+            <td>{{ h.distance_min }}〜{{ h.distance_max }}m</td>
             <td>{{ h.stamina_hp }} / {{ h.max_stamina_hp }}</td>
             <td>{{ h.condition.value }}</td>
-            <td>{{ h.wins }}勝（重賞{{ h.stakes_wins }}勝）</td>
+            <td>{{ h.wins }}勝（重賞{{ h.stakes_wins }}）</td>
             <td>
               <form action="{{ url_for('set_menu_route', horse_id=h.id) }}" method="post" style="display:inline;">
                 <select name="training_menu">
@@ -224,41 +253,43 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="11">現役の所有馬がいません。生産画面から仔馬を誕生させましょう。</td></tr>
+          <tr><td colspan="9">現役の所有馬がいません。生産画面から仔馬を誕生させましょう。</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 
-  <h2>引退馬一覧（裏パラメータ公開）</h2>
+  <h2>引退馬一覧（馬名クリックで詳細・裏パラメータ公開）</h2>
   <div class="panel">
     <table>
       <thead>
         <tr>
-          <th>馬名</th>
-          <th>性別/年齢</th>
-          <th>成長型</th>
-          <th>距離適正</th>
-          <th>戦績(重賞)</th>
-          <th>ペース適正（裏）</th>
-          <th>レース場適正（裏）</th>
+          <th>馬名（詳細）</th>
+          <th>性齢</th>
+          <th>距離適性</th>
+          <th>戦績</th>
+          <th>ペース適性（裏）</th>
+          <th>競馬場適性（裏）</th>
           <th>引退理由</th>
         </tr>
       </thead>
       <tbody>
         {% for h in state.retired_horses() %}
           <tr>
-            <td><strong>{{ h.name }}</strong></td>
-            <td>{{ h.sex }} / {{ h.age }}歳</td>
-            <td>{{ h.growth_type.value }}</td>
-            <td>{{ h.distance_apt }}m</td>
-            <td>{{ h.wins }}勝（重賞{{ h.stakes_wins }}勝）</td>
+            <td>
+              <a href="javascript:void(0)" class="horse-link" onclick="openHorseDetail('{{ h.id }}')">
+                {{ h.name }}
+              </a>
+            </td>
+            <td>{{ h.sex }}{{ h.age }}</td>
+            <td>{{ h.distance_min }}〜{{ h.distance_max }}m</td>
+            <td>{{ h.wins }}勝（重賞{{ h.stakes_wins }}）</td>
             <td><strong>{{ h.pace_aptitude.value }}</strong></td>
             <td><strong>{{ h.venue_aptitude.value }}</strong></td>
             <td>{{ h.retire_reason }}</td>
           </tr>
         {% else %}
-          <tr><td colspan="8">まだ引退した所有馬はいません。</td></tr>
+          <tr><td colspan="7">まだ引退した所有馬はいません。</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -298,7 +329,9 @@
       <label>出走馬:
         <select name="horse_id">
           {% for h in state.active_horses() %}
-            <option value="{{ h.id }}">{{ h.name }}（{{ h.horse_class }}・{{ h.distance_apt }}m・体力{{ h.stamina_hp }}）</option>
+            <option value="{{ h.id }}">
+              {{ h.name }}（{{ h.horse_class }}・適性{{ h.distance_min }}〜{{ h.distance_max }}m・体力{{ h.stamina_hp }}/{{ h.max_stamina_hp }}）
+            </option>
           {% endfor %}
         </select>
       </label>
@@ -474,7 +507,6 @@
   {% if state.last_week_summary %}
     <h2>直近の進行結果（{{ state.last_week_summary.clock_label }}）</h2>
 
-    <!-- 再生ボタンが押されたレースのすぐ上に移動するプレイヤー本体 -->
     <div id="race-player-box">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <strong id="player-title">レース再生（右→左 右回り）</strong>
@@ -489,7 +521,6 @@
 
     {% for r in state.last_week_summary.race_results %}
       <div class="panel" id="race-card-{{ r.course.race_no }}">
-        <!-- このスロットに再生プレイヤーが差し込まれる -->
         <div id="player-slot-{{ r.course.race_no }}"></div>
 
         <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
@@ -521,14 +552,25 @@
                 <th>備考</th>
               </tr>
             </thead>
-            <tbody id="result-tbody-{{ r.course.race_no }}">
-              <!-- 再生完了時に全出走馬（1着〜最下位）をJSで描画 -->
-            </tbody>
+            <tbody id="result-tbody-{{ r.course.race_no }}"></tbody>
           </table>
         </div>
       </div>
     {% endfor %}
   {% endif %}
+
+  <!-- 馬名クリックで開く競走馬詳細能力モーダル -->
+  <div id="horse-detail-modal" onclick="if(event.target===this) closeHorseDetail();">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1e6b38; padding-bottom:8px; margin-bottom:12px;">
+        <strong id="hd-title" style="font-size:16px;">競走馬 詳細能力</strong>
+        <button type="button" class="btn-sub" onclick="closeHorseDetail()">閉じる</button>
+      </div>
+      <table>
+        <tbody id="hd-tbody"></tbody>
+      </table>
+    </div>
+  </div>
 
   <script>
     const THIS_WEEK_COURSES = [
@@ -542,6 +584,36 @@
       {% endfor %}
     ];
     const CUR_WEEK = {{ cur_week }};
+    const HORSES_DETAIL = {{ horses_detail_json|safe }};
+
+    function openHorseDetail(horseId) {
+      const d = HORSES_DETAIL[horseId];
+      if (!d) return;
+      document.getElementById("hd-title").textContent = `${d.name}（${d.sex}・${d.age}歳 / ${d.horse_class}）`;
+      const rows = [
+        ["血統", `父：${d.sire_name} ／ 母：${d.dam_name}`],
+        ["成長型", d.growth_type],
+        ["得意脚質", d.best_style],
+        ["距離適性レンジ", d.distance_range],
+        ["スピード", d.speed],
+        ["持続力", d.sustain],
+        ["瞬発力", d.burst],
+        ["現在体力 / 最大体力", `${d.stamina_hp} / ${d.max_stamina_hp}`],
+        ["現在の調子", d.condition],
+        ["戦績・獲得賞金", `${d.wins}勝（重賞${d.stakes_wins}勝） ／ ${d.total_prize}`],
+        ["偶数月育成メニュー", d.training_menu],
+        ["ペース適性（裏）", d.pace_aptitude],
+        ["競馬場適性（裏）", d.venue_aptitude],
+        ["備考・引退理由", d.retire_reason],
+      ];
+      const tbody = document.getElementById("hd-tbody");
+      tbody.innerHTML = rows.map(([k, v]) => `<tr><th style="width:38%;">${k}</th><td>${v}</td></tr>`).join("");
+      document.getElementById("horse-detail-modal").style.display = "flex";
+    }
+
+    function closeHorseDetail() {
+      document.getElementById("horse-detail-modal").style.display = "none";
+    }
 
     function updateCourseOptions() {
       const selWeek = document.getElementById("target-week-select");
@@ -600,18 +672,11 @@
       return e * (1 - k) + l * k;
     }
 
-    /**
-     * 道中はややゆっくり進み、仕掛け〜直線（後半）からスピードを上げる進行カーブ
-     */
     function paceCurveT(rawT) {
       const t = Math.max(0, Math.min(1, rawT));
-      // 序盤〜中盤は少し抑え、終盤にかけてしっかり加速する曲線
       return Math.pow(t, 1.32) * 0.82 + t * 0.18;
     }
 
-    /**
-     * 右回り（右→左へ疾走）の馬＋騎手＋砂煙を描画
-     */
     function drawGallopingHorseLeftward(ctx, x, y, gateNo, phase, isFinished) {
       const gateColor = GATE_COLORS[gateNo] || "#ffffff";
       const coatColor = COAT_COLORS[gateNo % COAT_COLORS.length];
@@ -621,7 +686,6 @@
 
       ctx.save();
 
-      // 1. 地面の影 & 砂煙（右→左へ進むため、砂煙は右側へ舞う）
       ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
       ctx.beginPath();
       ctx.ellipse(x, y + 11, 13, 3.2, 0, 0, Math.PI * 2);
@@ -640,7 +704,6 @@
         }
       }
 
-      // 2. しっぽ（右側へなびく）
       const tailWave = Math.sin(phase * 2 - 0.8) * 3.2 * amp;
       ctx.strokeStyle = "#1b1412";
       ctx.lineWidth = 2.6;
@@ -650,7 +713,6 @@
       ctx.quadraticCurveTo(x + 17, by - 3 + tailWave, x + 20, by + 3 + tailWave);
       ctx.stroke();
 
-      // 3. 4本の脚のギャロップ
       const fStride1 = Math.sin(phase) * 0.65 * amp;
       const fStride2 = Math.sin(phase + 0.7) * 0.65 * amp;
       const bStride1 = Math.sin(phase + Math.PI) * 0.7 * amp;
@@ -675,13 +737,11 @@
       drawLeg(x + 7, by + 2, bStride2, "#2c1d19");
       drawLeg(x - 7, by + 2, fStride2, "#2c1d19");
 
-      // 4. 胴体
       ctx.fillStyle = coatColor;
       ctx.beginPath();
       ctx.ellipse(x, by, 12, 5.6, 0.05, 0, Math.PI * 2);
       ctx.fill();
 
-      // ゼッケン
       ctx.fillStyle = gateColor;
       ctx.fillRect(x - 4.5, by - 4.5, 10, 7);
       ctx.strokeStyle = "#111";
@@ -693,7 +753,6 @@
       ctx.textBaseline = "middle";
       ctx.fillText(String(gateNo), x + 0.5, by - 1);
 
-      // 5. 首と頭（左向き）
       const neckNod = Math.sin(phase * 2 + 0.5) * 1.6 * amp;
       ctx.fillStyle = coatColor;
       ctx.beginPath();
@@ -704,7 +763,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // 耳
       ctx.beginPath();
       ctx.moveTo(x - 14, by - 10 + neckNod);
       ctx.lineTo(x - 13.5, by - 13.5 + neckNod);
@@ -714,7 +772,6 @@
       drawLeg(x + 8, by + 2.5, bStride1, coatColor);
       drawLeg(x - 8, by + 2.5, fStride1, coatColor);
 
-      // 6. 騎手（左向きモンキー乗り）
       const riderY = by - 7.5 - bounce * 0.4;
       ctx.fillStyle = gateColor;
       ctx.beginPath();
@@ -730,7 +787,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // ヘルメットつば（左向き）
       ctx.strokeStyle = "#111";
       ctx.lineWidth = 1.3;
       ctx.beginPath();
@@ -741,9 +797,6 @@
       ctx.restore();
     }
 
-    /**
-     * レース結果（全着順・実況・オッズ・賞金・備考）を公開する
-     */
     function revealRaceResult(race) {
       const banner = document.getElementById(`spoiler-banner-${race.race_no}`);
       const body = document.getElementById(`revealed-body-${race.race_no}`);
@@ -798,150 +851,3 @@
       forceFinishFlag = false;
 
       const box = document.getElementById("race-player-box");
-      const slot = document.getElementById(`player-slot-${raceNo}`);
-      if (box && slot) {
-        slot.appendChild(box);
-        box.style.display = "block";
-      }
-
-      const title = document.getElementById("player-title");
-      const ticker = document.getElementById("player-ticker");
-      const canvas = document.getElementById("race-canvas");
-      const ctx = canvas.getContext("2d");
-
-      canvas.height = 380;
-      title.textContent = `${race.name}（${race.venue}・${race.surface}${race.distance}m・右回り）`;
-
-      const runnersByGate = [...race.runners].sort((a, b) => a.gate_no - b.gate_no);
-
-      // 右回り：右側（goalSideX）スタート → 左側（goalLineX）ゴール
-      const goalLineX = 75;
-      const startLineX = canvas.width - 65;
-      const trackSpan = startLineX - goalLineX;
-
-      const laneTop = 34;
-      const laneGap = 28;
-      const durationMs = 11500;
-      const startTime = performance.now();
-      const isDirt = race.surface === "ダート";
-      let revealedDone = false;
-
-      function frame(now) {
-        const elapsed = forceFinishFlag ? durationMs : (now - startTime);
-        const rawT = Math.min(1.0, elapsed / durationMs);
-        const t = paceCurveT(rawT);
-
-        // ダートコース（園田・姫路）
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = isDirt ? "#8d6e63" : "#2e7d32";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        // 右→左へ走るため、背景の流れ線は右から左へスクロール
-        const scrollOffset = (elapsed * 0.13) % 80;
-        ctx.strokeStyle = isDirt ? "rgba(255,235,205,0.16)" : "rgba(255,255,255,0.14)";
-        ctx.lineWidth = 2;
-        for (let gx = goalLineX + scrollOffset; gx <= startLineX; gx += 80) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 14);
-          ctx.lineTo(gx, canvas.height - 14);
-          ctx.stroke();
-        }
-
-        // 上下ラチ
-        ctx.fillStyle = "#f5f5f5";
-        ctx.fillRect(goalLineX - 10, 10, trackSpan + 20, 4);
-        ctx.fillRect(goalLineX - 10, canvas.height - 14, trackSpan + 20, 4);
-
-        // ゴール線（左）とスタート線（右）
-        ctx.strokeStyle = "#ffeb3b";
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(goalLineX, 14);
-        ctx.lineTo(goalLineX, canvas.height - 14);
-        ctx.stroke();
-
-        ctx.strokeStyle = "rgba(255,255,255,0.75)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(startLineX, 14);
-        ctx.lineTo(startLineX, canvas.height - 14);
-        ctx.stroke();
-
-        const positions = [];
-        runnersByGate.forEach((rn) => {
-          const laneIdx = Math.max(0, rn.gate_no - 1);
-          const y = laneTop + laneIdx * laneGap;
-
-          ctx.strokeStyle = "rgba(255,255,255,0.12)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(goalLineX, y + 12);
-          ctx.lineTo(startLineX, y + 12);
-          ctx.stroke();
-
-          // 右側スタート位置の横に馬番を表示
-          ctx.fillStyle = "rgba(255,255,255,0.88)";
-          ctx.font = "bold 11px sans-serif";
-          ctx.textAlign = "left";
-          ctx.textBaseline = "middle";
-          ctx.fillText(`${rn.gate_no}番`, startLineX + 12, y);
-
-          const rankFactor = 1.0 - (rn.rank - 1) * 0.022;
-          const baseProgress = t * rankFactor;
-          const styleOffset = styleBasePos(rn.chosen_style, t) * (1 - Math.abs(t - 0.5) * 0.4);
-          const prog = Math.max(0, Math.min(1.03, baseProgress + styleOffset));
-
-          // 右（startLineX）から左（goalLineX）へ進むX座標
-          const x = startLineX - trackSpan * prog;
-
-          // 仕掛け〜直線で脚のピッチが少し上がる表現
-          const pitchMult = rawT > 0.65 ? 0.021 : 0.014;
-          const phase = elapsed * pitchMult + rn.gate_no * 0.9;
-          drawGallopingHorseLeftward(ctx, x, y, rn.gate_no, phase, rawT >= 1.0);
-
-          // 馬名ラベルは馬の右側（後ろ側）に表示して左の進行を遮らない
-          ctx.textAlign = "left";
-          ctx.fillStyle = rn.owner_label !== "NPC" ? "#ffeb3b" : "#ffffff";
-          ctx.font = rn.owner_label !== "NPC" ? "bold 11px sans-serif" : "11px sans-serif";
-          ctx.fillText(
-            `[${rn.gate_no}] ${rn.horse_name} (${rn.chosen_style})`,
-            Math.min(startLineX - 140, x + 23),
-            y + 2
-          );
-
-          positions.push({ prog, rn });
-        });
-
-        // ゴール前までは画面上の進み具合（prog）順でリアルタイム実況
-        positions.sort((a, b) => b.prog - a.prog);
-        const top3Text = positions
-          .slice(0, 3)
-          .map((p, i) => `${i + 1}番手:[${p.rn.gate_no}]${p.rn.horse_name}`)
-          .join(" / ");
-
-        if (rawT < 0.35) {
-          ticker.textContent = `【道中・序盤】${top3Text}`;
-        } else if (rawT < 0.65) {
-          ticker.textContent = `【道中・中盤】${top3Text}`;
-        } else if (rawT < 1.0) {
-          ticker.textContent = `【仕掛け〜直線加速】${top3Text}`;
-        } else {
-          const w = race.runners[0];
-          ticker.textContent = `【ゴール確定】1着 [${w.gate_no}番] ${w.horse_name}（${w.jockey_name}・${w.odds}倍）｜ ${race.commentary[1] || ""}`;
-          if (!revealedDone) {
-            revealedDone = true;
-            revealRaceResult(race);
-          }
-        }
-
-        if (rawT < 1.0) {
-          animId = requestAnimationFrame(frame);
-        }
-      }
-
-      animId = requestAnimationFrame(frame);
-    }
-  </script>
-
-</body>
-</html>
