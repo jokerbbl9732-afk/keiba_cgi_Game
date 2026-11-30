@@ -402,3 +402,76 @@ def run_one_week(
         race_results=race_results,
         month_logs=month_logs,
     )
+
+def _apply_even_month_menu(horse: Horse, month: int) -> Optional[str]:
+    """偶数月（2, 4, 6, 8, 10, 12月）の育成メニュー反映"""
+    if month % 2 != 0 or horse.retired or horse.is_npc:
+        return None
+
+    menu = horse.training_menu
+    if menu == EvenMonthMenu.SPEED_FOCUS:
+        horse.speed = round(min(99.0, horse.speed + random.uniform(0.8, 1.8)), 1)
+        return f"{horse.name}：{menu.value}でスピード上昇（現在 {horse.speed}）"
+    if menu == EvenMonthMenu.SUSTAIN_FOCUS:
+        horse.sustain = round(min(99.0, horse.sustain + random.uniform(0.8, 1.8)), 1)
+        return f"{horse.name}：{menu.value}で持続力上昇（現在 {horse.sustain}）"
+    if menu == EvenMonthMenu.BURST_FOCUS:
+        horse.burst = round(min(99.0, horse.burst + random.uniform(0.8, 1.8)), 1)
+        return f"{horse.name}：{menu.value}で瞬発力上昇（現在 {horse.burst}）"
+    if menu == EvenMonthMenu.BALANCE_UP:
+        horse.speed = round(min(99.0, horse.speed + random.uniform(0.4, 1.0)), 1)
+        horse.sustain = round(min(99.0, horse.sustain + random.uniform(0.4, 1.0)), 1)
+        horse.burst = round(min(99.0, horse.burst + random.uniform(0.4, 1.0)), 1)
+        return f"{horse.name}：{menu.value}で全能力がバランス良く成長"
+    if menu == EvenMonthMenu.STAMINA_CARE:
+        horse.stamina_hp = round(min(horse.max_stamina_hp, horse.stamina_hp + 25.0), 1)
+        horse.condition = horse.condition.shifted(1)
+        return f"{horse.name}：{menu.value}で体力回復＆調子アップ（体力 {horse.stamina_hp}/{horse.max_stamina_hp}）"
+    return None
+
+
+def _apply_growth_curve(horse: Horse) -> Optional[str]:
+    """成長型（早熟・普通・晩成・超晩成）に応じた加齢・成長カーブ"""
+    if horse.retired or horse.is_npc:
+        return None
+
+    gt = horse.growth_type
+    peak = gt.peak_age
+
+    if horse.age <= peak:
+        gain_mult = 1.25 if gt in (GrowthType.LATE, GrowthType.SUPER_LATE) else 1.0
+    else:
+        gain_mult = 0.45 if gt == GrowthType.EARLY else 0.75
+
+    horse.speed = round(min(99.0, horse.speed + 0.5 * gain_mult), 1)
+    horse.sustain = round(min(99.0, horse.sustain + 0.5 * gain_mult), 1)
+    horse.burst = round(min(99.0, horse.burst + 0.5 * gain_mult), 1)
+    return None
+
+
+def process_end_of_month(horses: List[Horse], finished_month: int) -> List[str]:
+    """月末処理（偶数月メニュー・成長型成長・12月終了時の加齢と9歳引退判定）"""
+    logs: List[str] = []
+    for h in horses:
+        if h.is_npc or h.retired:
+            continue
+
+        menu_log = _apply_even_month_menu(h, finished_month)
+        if menu_log:
+            logs.append(menu_log)
+
+        growth_log = _apply_growth_curve(h)
+        if growth_log:
+            logs.append(growth_log)
+
+        if finished_month == 12:
+            h.age += 1
+            if h.age > 9:
+                h.retired = True
+                h.retire_reason = "9歳終了による強制引退"
+                logs.append(f"{h.name} は9歳シーズンを終え引退となりました。")
+            else:
+                logs.append(f"{h.name} が {h.age}歳になりました。")
+
+    return logs
+
