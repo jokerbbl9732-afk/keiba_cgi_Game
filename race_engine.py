@@ -286,7 +286,7 @@ def _apply_class_result(horse: Horse, rank: int) -> Optional[str]:
         horse.horse_class = "Bクラス"
         return "未勝利脱出！（Bクラス昇格）"
 
-       if horse.horse_class == "Bクラス" and rank == 1:
+     if horse.horse_class == "Bクラス" and rank == 1:
         horse.horse_class = "Aクラス"
         return "Aクラス昇格"
 
