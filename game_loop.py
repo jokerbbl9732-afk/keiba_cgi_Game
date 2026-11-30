@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from enum import Enum
 import random
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from broodmare import (
     Broodmare,
@@ -13,6 +15,8 @@ from broodmare import (
 )
 from jockey import Jockey, create_npc_jockeys
 from race_engine import (
+    EvenMonthMenu,
+    GrowthType,
     Horse,
     RaceCourse,
     RaceEntry,
@@ -20,6 +24,11 @@ from race_engine import (
     process_end_of_month,
     simulate_race,
 )
+
+JST = ZoneInfo("Asia/Tokyo")
+AUTO_START_ANCHOR_JST = datetime(2026, 12, 5, 10, 0, 0, tzinfo=JST)
+RACE_INTERVAL_MINUTES = 10
+RACES_PER_WEEK = 10
 
 
 class RidePriorityMode(str, Enum):
@@ -88,6 +97,74 @@ class WeekSummary:
     clock_label: str
     race_results: List[RaceResult] = field(default_factory=list)
     month_logs: List[str] = field(default_factory=list)
+
+
+@dataclass
+class CompletedWeekEvent:
+    """1週完了時にアプリ側へ通知するイベント"""
+    summary: WeekSummary
+    finished_week_no: int
+    prize_by_horse_id: Dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class ScheduleRuntime:
+    """現在進行中の週における自動レース発走の進捗状態"""
+    active_week_no: int = 1
+    next_race_index: int = 0  # 0..9（次に消化するレースの0始まりインデックス）
+    partial_results: List[RaceResult] = field(default_factory=list)
+    partial_logs: List[str] = field(default_factory=list)
+    jockey_weekly_rides: Dict[str, int] = field(default_factory=dict)
+    registered_horse_ids: set[str] = field(default_factory=set)
+
+    def reset_for_week(self, week_no: int) -> None:
+        self.active_week_no = week_no
+        self.next_race_index = 0
+        self.partial_results = []
+        self.partial_logs = []
+        self.jockey_weekly_rides = {}
+        self.registered_horse_ids = set()
+
+
+def week_start_jst(total_weeks: int) -> datetime:
+    """通算週（1始まり）の開始日時（10:00 / 15:00 JST）を返す"""
+    w = max(1, total_weeks)
+    k = w - 1
+    day_offset = k // 2
+    hour = 10 if (k % 2 == 0) else 15
+    base_date = AUTO_START_ANCHOR_JST.date() + timedelta(days=day_offset)
+    return datetime(
+        base_date.year,
+        base_date.month,
+        base_date.day,
+        hour,
+        0,
+        0,
+        tzinfo=JST,
+    )
+
+
+def race_start_jst(total_weeks: int, race_no: int) -> datetime:
+    """指定週・指定レース番号（1..10）の発走予定日時（10分間隔・JST）を返す"""
+    r_idx = max(0, race_no - 1)
+    return week_start_jst(total_weeks) + timedelta(minutes=RACE_INTERVAL_MINUTES * r_idx)
+
+
+def describe_next_schedule(clock: GameClock, runtime: ScheduleRuntime, now: Optional[datetime] = None) -> str:
+    """画面表示用の次回発走案内テキスト"""
+    now_jst = (now or datetime.now(JST)).astimezone(JST)
+    if runtime.active_week_no != clock.total_weeks:
+        runtime.reset_for_week(clock.total_weeks)
+
+    if runtime.next_race_index < RACES_PER_WEEK:
+        next_race_no = runtime.next_race_index + 1
+        dt = race_start_jst(clock.total_weeks, next_race_no)
+        return f"通算{clock.total_weeks}週 第{next_race_no}R：{dt.strftime('%m/%d %H:%M')}（JST）発走予定"
+
+    next_start = week_start_jst(clock.total_weeks)
+    if now_jst < next_start:
+        return f"通算{clock.total_weeks}週 第1R：{next_start.strftime('%m/%d %H:%M')}（JST）発走予定"
+    return f"通算{clock.total_weeks}週：発走スケジュール反映待ち"
 
 
 def can_enter_stallion(horse: Horse) -> bool:
@@ -161,6 +238,7 @@ def retire_horse(
 
     return "\n".join(messages)
 
+
 SONODA_DISTANCES = [820, 1230, 1400, 1700, 1870, 2400]
 HIMEJI_DISTANCES = [800, 1400, 1500, 1800, 2000]
 
@@ -225,10 +303,8 @@ def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCour
 
     courses: List[RaceCourse] = []
 
-    for r_no in range(1, 11):
-        # そのレース枠（1〜10R）を担当する競馬場を決定
+    for r_no in range(1, RACES_PER_WEEK + 1):
         if sonoda_open and himeji_open:
-            # 万が一重なる週があれば奇数R=園田、偶数R=姫路
             venue_label = "園田競馬場（A場）" if r_no % 2 == 1 else "姫路競馬場（B場）"
             dist_pool = SONODA_DISTANCES if r_no % 2 == 1 else HIMEJI_DISTANCES
         elif sonoda_open:
@@ -238,7 +314,6 @@ def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCour
             venue_label = "姫路競馬場（B場）"
             dist_pool = HIMEJI_DISTANCES
         else:
-            # 開催対象外週のフォールバック（園田基準）
             venue_label = "園田競馬場（A場）"
             dist_pool = SONODA_DISTANCES
 
@@ -263,7 +338,6 @@ def create_default_week_courses(month: int, week_in_month: int) -> List[RaceCour
         )
 
     return courses
-
 
 
 def is_horse_registered_in_week(
@@ -340,56 +414,56 @@ def resolve_jockey_conflicts(
     return [pair[1] for pair in indexed], logs
 
 
-def run_one_week(
+def _simulate_single_race_in_runtime(
+    clock: GameClock,
+    course: RaceCourse,
+    raw_entries: List[RaceEntry],
+    runtime: ScheduleRuntime,
+    npc_jockeys: List[Jockey],
+    ride_priority: RidePriorityMode,
+) -> RaceResult:
+    fixed_entries, logs = resolve_jockey_conflicts(
+        course.race_no, raw_entries, ride_priority, npc_jockeys
+    )
+    runtime.partial_logs.extend(logs)
+
+    for ent in fixed_entries:
+        runtime.jockey_weekly_rides[ent.jockey.id] = (
+            runtime.jockey_weekly_rides.get(ent.jockey.id, 0) + 1
+        )
+        runtime.registered_horse_ids.add(ent.horse.id)
+
+    return simulate_race(
+        course=course,
+        player_entries=fixed_entries,
+        current_week=clock.total_weeks,
+        current_month=clock.month,
+        jockey_weekly_rides=runtime.jockey_weekly_rides,
+        npc_jockeys=npc_jockeys,
+    )
+
+
+def _finalize_current_week(
     clock: GameClock,
     horses: List[Horse],
-    entries_by_race_no: Dict[int, List[RaceEntry]],
+    entries_by_week: Dict[int, Dict[int, List[RaceEntry]]],
     broodmares: List[Broodmare],
     stallions: List[Stallion],
-    npc_jockeys: Optional[List[Jockey]] = None,
-    ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME,
-) -> WeekSummary:
-    if npc_jockeys is None:
-        npc_jockeys = create_npc_jockeys()
-
+    runtime: ScheduleRuntime,
+) -> CompletedWeekEvent:
+    """10R消化後の放牧回復・週進行・月末処理を確定する"""
+    finished_week_no = clock.total_weeks
     current_label = clock.label()
-    courses = create_default_week_courses(clock.month, clock.week_in_month)
-
-    resolved_entries: Dict[int, List[RaceEntry]] = {}
-    conflict_logs: List[str] = []
-    for r_no, r_entries in entries_by_race_no.items():
-        fixed, logs = resolve_jockey_conflicts(r_no, r_entries, ride_priority, npc_jockeys)
-        resolved_entries[r_no] = fixed
-        conflict_logs.extend(logs)
-
-    jockey_weekly_rides: Dict[str, int] = {}
-    registered_horse_ids = set()
-    for r_entries in resolved_entries.values():
-        for ent in r_entries:
-            jockey_weekly_rides[ent.jockey.id] = jockey_weekly_rides.get(ent.jockey.id, 0) + 1
-            registered_horse_ids.add(ent.horse.id)
-
-    race_results: List[RaceResult] = []
-    for course in courses:
-        p_entries = resolved_entries.get(course.race_no, [])
-        res = simulate_race(
-            course=course,
-            player_entries=p_entries,
-            current_week=clock.total_weeks,
-            current_month=clock.month,
-            jockey_weekly_rides=jockey_weekly_rides,
-            npc_jockeys=npc_jockeys,
-        )
-        race_results.append(res)
+    entries_by_week.pop(finished_week_no, None)
 
     for h in horses:
-        if not h.is_npc and not h.retired and h.id not in registered_horse_ids:
+        if not h.is_npc and not h.retired and h.id not in runtime.registered_horse_ids:
             h.rest_at_farm(weeks=1)
 
     finished_month = clock.month
     month_changed = clock.advance_week()
 
-    month_logs: List[str] = list(conflict_logs)
+    month_logs: List[str] = list(runtime.partial_logs)
     if month_changed:
         month_logs.extend(process_end_of_month(horses, finished_month))
         for h in horses:
@@ -397,11 +471,136 @@ def run_one_week(
                 msg = retire_horse(h, broodmares, stallions, force=True)
                 month_logs.append(msg)
 
-    return WeekSummary(
+    prize_by_horse_id: Dict[str, int] = {}
+    for res in runtime.partial_results:
+        for rn in res.runners:
+            if rn.prize > 0 and rn.owner_label != "NPC" and rn.horse_id:
+                prize_by_horse_id[rn.horse_id] = (
+                    prize_by_horse_id.get(rn.horse_id, 0) + rn.prize
+                )
+
+    summary = WeekSummary(
         clock_label=current_label,
-        race_results=race_results,
+        race_results=list(runtime.partial_results),
         month_logs=month_logs,
     )
+
+    runtime.reset_for_week(clock.total_weeks)
+
+    return CompletedWeekEvent(
+        summary=summary,
+        finished_week_no=finished_week_no,
+        prize_by_horse_id=prize_by_horse_id,
+    )
+
+
+def sync_auto_schedule(
+    clock: GameClock,
+    horses: List[Horse],
+    entries_by_week: Dict[int, Dict[int, List[RaceEntry]]],
+    broodmares: List[Broodmare],
+    stallions: List[Stallion],
+    runtime: ScheduleRuntime,
+    npc_jockeys: Optional[List[Jockey]] = None,
+    ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME,
+    now: Optional[datetime] = None,
+) -> List[CompletedWeekEvent]:
+    """
+    現在時刻（JST）をもとに、発走時刻を過ぎたレースを10分間隔で順次自動消化し、
+    10R完了した週は次週へ進める。
+    """
+    if npc_jockeys is None:
+        npc_jockeys = create_npc_jockeys()
+
+    now_jst = (now or datetime.now(JST)).astimezone(JST)
+    completed_events: List[CompletedWeekEvent] = []
+
+    while True:
+        if runtime.active_week_no != clock.total_weeks:
+            runtime.reset_for_week(clock.total_weeks)
+
+        courses = create_default_week_courses(clock.month, clock.week_in_month)
+        week_entries = entries_by_week.get(clock.total_weeks, {})
+
+        advanced_any_race = False
+        while runtime.next_race_index < RACES_PER_WEEK:
+            course = courses[runtime.next_race_index]
+            start_dt = race_start_jst(clock.total_weeks, course.race_no)
+            if now_jst < start_dt:
+                break
+
+            res = _simulate_single_race_in_runtime(
+                clock=clock,
+                course=course,
+                raw_entries=week_entries.get(course.race_no, []),
+                runtime=runtime,
+                npc_jockeys=npc_jockeys,
+                ride_priority=ride_priority,
+            )
+            runtime.partial_results.append(res)
+            runtime.next_race_index += 1
+            advanced_any_race = True
+
+        if runtime.next_race_index >= RACES_PER_WEEK:
+            event = _finalize_current_week(
+                clock=clock,
+                horses=horses,
+                entries_by_week=entries_by_week,
+                broodmares=broodmares,
+                stallions=stallions,
+                runtime=runtime,
+            )
+            completed_events.append(event)
+            continue
+
+        if not advanced_any_race:
+            break
+
+    return completed_events
+
+
+def run_one_week_manual(
+    clock: GameClock,
+    horses: List[Horse],
+    entries_by_week: Dict[int, Dict[int, List[RaceEntry]]],
+    broodmares: List[Broodmare],
+    stallions: List[Stallion],
+    runtime: ScheduleRuntime,
+    npc_jockeys: Optional[List[Jockey]] = None,
+    ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME,
+) -> CompletedWeekEvent:
+    """テスト用：現在週の残りレースをまとめて消化し、1週進める"""
+    if npc_jockeys is None:
+        npc_jockeys = create_npc_jockeys()
+
+    if runtime.active_week_no != clock.total_weeks:
+        runtime.reset_for_week(clock.total_weeks)
+
+    courses = create_default_week_courses(clock.month, clock.week_in_month)
+    week_entries = entries_by_week.get(clock.total_weeks, {})
+
+    while runtime.next_race_index < RACES_PER_WEEK:
+        course = courses[runtime.next_race_index]
+        res = _simulate_single_race_in_runtime(
+            clock=clock,
+            course=course,
+            raw_entries=week_entries.get(course.race_no, []),
+            runtime=runtime,
+            npc_jockeys=npc_jockeys,
+            ride_priority=ride_priority,
+        )
+        runtime.partial_results.append(res)
+        runtime.next_race_index += 1
+
+    return _finalize_current_week(
+        clock=clock,
+        horses=horses,
+        entries_by_week=entries_by_week,
+        broodmares=broodmares,
+        stallions=stallions,
+        runtime=runtime,
+    )
+
 
 def _apply_even_month_menu(horse: Horse, month: int) -> Optional[str]:
     """偶数月（2, 4, 6, 8, 10, 12月）の育成メニュー反映"""
@@ -474,4 +673,3 @@ def process_end_of_month(horses: List[Horse], finished_month: int) -> List[str]:
                 logs.append(f"{h.name} が {h.age}歳になりました。")
 
     return logs
-
