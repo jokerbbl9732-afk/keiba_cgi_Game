@@ -23,6 +23,11 @@
       margin-top: 14px;
     }
     .header-bar {
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+  <div>ログイン中馬主：<strong>{{ state.owner_name }}</strong>（ID: #{{ state.owner_id }}）</div>
+  <a href="{{ url_for('logout_route') }}">ログアウト / 馬主切替</a>
+</div>
+
       background: #1e6b38;
       color: #fff;
       padding: 12px 16px;
