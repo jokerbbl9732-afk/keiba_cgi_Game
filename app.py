@@ -96,7 +96,6 @@ class GameState:
             )
         ]
 
-        # total_weeks -> race_no -> [RaceEntry, ...]
         self.entries_by_week: Dict[int, Dict[int, List[RaceEntry]]] = {}
         self.last_week_summary: Optional[WeekSummary] = None
         self.messages: List[str] = ["1億円からスタートし、繁殖牝馬（3,000万円）を確保しました。"]
@@ -151,6 +150,7 @@ def _build_races_payload(summary: Optional[WeekSummary]) -> str:
                         "chosen_style": rn.chosen_style,
                         "odds": rn.odds,
                         "prize": rn.prize,
+                        "prize_fmt": f"{rn.prize:,}円",
                         "notes": " / ".join(rn.events + rn.triggered_skills),
                     }
                     for rn in r.runners
