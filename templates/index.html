@@ -558,20 +558,6 @@
       </div>
     {% endfor %}
   {% endif %}
-
-  <!-- 馬名クリックで開く競走馬詳細能力モーダル -->
-  <div id="horse-detail-modal" onclick="if(event.target===this) closeHorseDetail();">
-    <div class="modal-card">
-      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1e6b38; padding-bottom:8px; margin-bottom:12px;">
-        <strong id="hd-title" style="font-size:16px;">競走馬 詳細能力</strong>
-        <button type="button" class="btn-sub" onclick="closeHorseDetail()">閉じる</button>
-      </div>
-      <table>
-        <tbody id="hd-tbody"></tbody>
-      </table>
-    </div>
-  </div>
-
   <script>
     const THIS_WEEK_COURSES = [
       {% for c in this_week_courses %}
@@ -588,7 +574,10 @@
 
     function openHorseDetail(horseId) {
       const d = HORSES_DETAIL[horseId];
-      if (!d) return;
+      if (!d) {
+        alert("馬データが見つかりません: " + horseId);
+        return;
+      }
       document.getElementById("hd-title").textContent = `${d.name}（${d.sex}・${d.age}歳 / ${d.horse_class}）`;
       const rows = [
         ["血統", `父：${d.sire_name} ／ 母：${d.dam_name}`],
@@ -637,20 +626,10 @@
     let forceFinishFlag = false;
 
     const GATE_COLORS = {
-      1: "#ffffff",
-      2: "#222222",
-      3: "#e53935",
-      4: "#1e88e5",
-      5: "#fdd835",
-      6: "#fdd835",
-      7: "#43a047",
-      8: "#43a047",
-      9: "#fb8c00",
-      10: "#fb8c00",
-      11: "#f48fb1",
-      12: "#f48fb1"
+      1: "#ffffff", 2: "#222222", 3: "#e53935", 4: "#1e88e5",
+      5: "#fdd835", 6: "#fdd835", 7: "#43a047", 8: "#43a047",
+      9: "#fb8c00", 10: "#fb8c00", 11: "#f48fb1", 12: "#f48fb1"
     };
-
     const DARK_GATES = new Set([2, 3, 4, 7, 8]);
     const COAT_COLORS = ["#6d4c41", "#4e342e", "#8d6e63", "#3e2723", "#d7ccc8", "#5d4037"];
 
@@ -665,9 +644,7 @@
       };
       const e = earlyMap[style] ?? 0.0;
       const l = lateMap[style] ?? 0.0;
-      if (t < 0.65) {
-        return e * (t / 0.65);
-      }
+      if (t < 0.65) return e * (t / 0.65);
       const k = (t - 0.65) / 0.35;
       return e * (1 - k) + l * k;
     }
@@ -685,7 +662,6 @@
       const by = y + bounce;
 
       ctx.save();
-
       ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
       ctx.beginPath();
       ctx.ellipse(x, y + 11, 13, 3.2, 0, 0, Math.PI * 2);
@@ -724,7 +700,6 @@
         const footAngle = angle - 0.35 * amp;
         const footX = kneeX + Math.sin(footAngle) * 6.0;
         const footY = kneeY + Math.cos(footAngle) * 6.0;
-
         ctx.strokeStyle = color;
         ctx.lineWidth = 2.3;
         ctx.beginPath();
@@ -793,7 +768,6 @@
       ctx.moveTo(x - 7.5, riderY - 3.5);
       ctx.lineTo(x - 10.5, riderY - 3.2);
       ctx.stroke();
-
       ctx.restore();
     }
 
@@ -801,10 +775,8 @@
       const banner = document.getElementById(`spoiler-banner-${race.race_no}`);
       const body = document.getElementById(`revealed-body-${race.race_no}`);
       const tbody = document.getElementById(`result-tbody-${race.race_no}`);
-
       if (banner) banner.style.display = "none";
       if (body) body.style.display = "block";
-
       if (tbody) {
         const sortedRunners = [...race.runners].sort((a, b) => a.rank - b.rank);
         tbody.innerHTML = "";
@@ -830,9 +802,7 @@
       }
     }
 
-    function finishRaceNow() {
-      forceFinishFlag = true;
-    }
+    function finishRaceNow() { forceFinishFlag = true; }
 
     function closePlayer() {
       if (animId) cancelAnimationFrame(animId);
@@ -845,9 +815,147 @@
     function playRace(raceNo) {
       const race = RACES_DATA.find(r => r.race_no === raceNo);
       if (!race) return;
-
       if (animId) cancelAnimationFrame(animId);
       activeRaceNo = raceNo;
       forceFinishFlag = false;
 
       const box = document.getElementById("race-player-box");
+      const slot = document.getElementById(`player-slot-${raceNo}`);
+      if (box && slot) {
+        slot.appendChild(box);
+        box.style.display = "block";
+      }
+
+      const title = document.getElementById("player-title");
+      const ticker = document.getElementById("player-ticker");
+      const canvas = document.getElementById("race-canvas");
+      const ctx = canvas.getContext("2d");
+
+      canvas.height = 380;
+      title.textContent = `${race.name}（${race.venue}・${race.surface}${race.distance}m・右回り）`;
+
+      const runnersByGate = [...race.runners].sort((a, b) => a.gate_no - b.gate_no);
+      const goalLineX = 75;
+      const startLineX = canvas.width - 65;
+      const trackSpan = startLineX - goalLineX;
+      const laneTop = 34;
+      const laneGap = 28;
+      const durationMs = 11500;
+      const startTime = performance.now();
+      const isDirt = race.surface === "ダート";
+      let revealedDone = false;
+
+      function frame(now) {
+        const elapsed = forceFinishFlag ? durationMs : (now - startTime);
+        const rawT = Math.min(1.0, elapsed / durationMs);
+        const t = paceCurveT(rawT);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = isDirt ? "#8d6e63" : "#2e7d32";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const scrollOffset = (elapsed * 0.13) % 80;
+        ctx.strokeStyle = isDirt ? "rgba(255,235,205,0.16)" : "rgba(255,255,255,0.14)";
+        ctx.lineWidth = 2;
+        for (let gx = goalLineX + scrollOffset; gx <= startLineX; gx += 80) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 14);
+          ctx.lineTo(gx, canvas.height - 14);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = "#f5f5f5";
+        ctx.fillRect(goalLineX - 10, 10, trackSpan + 20, 4);
+        ctx.fillRect(goalLineX - 10, canvas.height - 14, trackSpan + 20, 4);
+
+        ctx.strokeStyle = "#ffeb3b";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(goalLineX, 14);
+        ctx.lineTo(goalLineX, canvas.height - 14);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(startLineX, 14);
+        ctx.lineTo(startLineX, canvas.height - 14);
+        ctx.stroke();
+
+        const positions = [];
+        runnersByGate.forEach((rn) => {
+          const laneIdx = Math.max(0, rn.gate_no - 1);
+          const y = laneTop + laneIdx * laneGap;
+          ctx.strokeStyle = "rgba(255,255,255,0.12)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(goalLineX, y + 12);
+          ctx.lineTo(startLineX, y + 12);
+          ctx.stroke();
+
+          ctx.fillStyle = "rgba(255,255,255,0.88)";
+          ctx.font = "bold 11px sans-serif";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`${rn.gate_no}番`, startLineX + 12, y);
+
+          const rankFactor = 1.0 - (rn.rank - 1) * 0.022;
+          const baseProgress = t * rankFactor;
+          const styleOffset = styleBasePos(rn.chosen_style, t) * (1 - Math.abs(t - 0.5) * 0.4);
+          const prog = Math.max(0, Math.min(1.03, baseProgress + styleOffset));
+          const x = startLineX - trackSpan * prog;
+          const pitchMult = rawT > 0.65 ? 0.021 : 0.014;
+          const phase = elapsed * pitchMult + rn.gate_no * 0.9;
+          drawGallopingHorseLeftward(ctx, x, y, rn.gate_no, phase, rawT >= 1.0);
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = rn.owner_label !== "NPC" ? "#ffeb3b" : "#ffffff";
+          ctx.font = rn.owner_label !== "NPC" ? "bold 11px sans-serif" : "11px sans-serif";
+          ctx.fillText(
+            `[${rn.gate_no}] ${rn.horse_name} (${rn.chosen_style})`,
+            Math.min(startLineX - 140, x + 23),
+            y + 2
+          );
+          positions.push({ prog, rn });
+        });
+
+        positions.sort((a, b) => b.prog - a.prog);
+        const top3Text = positions
+          .slice(0, 3)
+          .map((p, i) => `${i + 1}番手:[${p.rn.gate_no}]${p.rn.horse_name}`)
+          .join(" / ");
+
+        if (rawT < 0.35) {
+          ticker.textContent = `【道中・序盤】${top3Text}`;
+        } else if (rawT < 0.65) {
+          ticker.textContent = `【道中・中盤】${top3Text}`;
+        } else if (rawT < 1.0) {
+          ticker.textContent = `【仕掛け〜直線加速】${top3Text}`;
+        } else {
+          const w = race.runners[0];
+          ticker.textContent = `【ゴール確定】1着 [${w.gate_no}番] ${w.horse_name}（${w.jockey_name}・${w.odds}倍）｜ ${race.commentary[1] || ""}`;
+          if (!revealedDone) {
+            revealedDone = true;
+            revealRaceResult(race);
+          }
+        }
+        if (rawT < 1.0) animId = requestAnimationFrame(frame);
+      }
+      animId = requestAnimationFrame(frame);
+    }
+  </script>
+
+  <!-- 馬名クリックで開く競走馬詳細能力モーダル -->
+  <div id="horse-detail-modal" onclick="if(event.target===this) closeHorseDetail();">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1e6b38; padding-bottom:8px; margin-bottom:12px;">
+        <strong id="hd-title" style="font-size:16px;">競走馬 詳細能力</strong>
+        <button type="button" class="btn-sub" onclick="closeHorseDetail()">閉じる</button>
+      </div>
+      <table>
+        <tbody id="hd-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  
