@@ -94,6 +94,11 @@
     .btn-play:hover {
       background: #0d47a1;
     }
+    .btn-skip {
+      background: #ef6c00;
+      font-size: 12px;
+      padding: 4px 8px;
+    }
     .form-col {
       display: flex;
       flex-direction: column;
@@ -104,8 +109,8 @@
       background: #102016;
       color: #fff;
       border-radius: 8px;
-      padding: 14px;
-      margin-top: 14px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
       border: 2px solid #2e7d32;
     }
     #race-canvas {
@@ -113,7 +118,7 @@
       max-width: 760px;
       height: auto;
       display: block;
-      margin: 10px auto;
+      margin: 8px auto;
       background: #2e7d32;
       border-radius: 6px;
       border: 2px solid #a5d6a7;
@@ -123,7 +128,16 @@
       padding: 8px 12px;
       border-radius: 4px;
       font-size: 13px;
-      margin-top: 8px;
+      margin-top: 6px;
+    }
+    .spoiler-notice {
+      background: #fff8e1;
+      border: 1px solid #ffe082;
+      color: #5d4037;
+      padding: 8px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      margin-top: 6px;
     }
     .reg-item {
       display: flex;
@@ -460,55 +474,58 @@
   {% if state.last_week_summary %}
     <h2>直近の進行結果（{{ state.last_week_summary.clock_label }}）</h2>
 
+    <!-- 再生ボタンが押されたレースのすぐ上に移動するプレイヤー本体 -->
     <div id="race-player-box">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <strong id="player-title">レース再生</strong>
-        <button type="button" class="btn-sub" onclick="closePlayer()">閉じる</button>
+        <strong id="player-title">レース再生（右→左 右回り）</strong>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn-skip" onclick="finishRaceNow()">結果を表示</button>
+          <button type="button" class="btn-sub" onclick="closePlayer()">閉じる</button>
+        </div>
       </div>
-      <canvas id="race-canvas" width="760" height="340"></canvas>
+      <canvas id="race-canvas" width="760" height="380"></canvas>
       <div class="live-ticker" id="player-ticker">再生ボタンを押してください。</div>
     </div>
 
     {% for r in state.last_week_summary.race_results %}
-      <div class="panel">
+      <div class="panel" id="race-card-{{ r.course.race_no }}">
+        <!-- このスロットに再生プレイヤーが差し込まれる -->
+        <div id="player-slot-{{ r.course.race_no }}"></div>
+
         <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
           <strong>{{ r.course.name }}</strong>
-          <span>（{{ r.course.venue }}・{{ r.course.surface }}{{ r.course.distance }}m・{{ r.pace }}）</span>
+          <span>（{{ r.course.venue }}・{{ r.course.surface }}{{ r.course.distance }}m・右回り）</span>
           <button type="button" class="btn-play" onclick="playRace({{ r.course.race_no }})">▶ レース再生</button>
         </div>
-        {% for line in r.commentary %}
-          <div>{{ line }}</div>
-        {% endfor %}
-        <table>
-          <thead>
-            <tr>
-              <th>着順</th>
-              <th>枠</th>
-              <th>馬名</th>
-              <th>所属</th>
-              <th>騎手</th>
-              <th>脚質</th>
-              <th>オッズ</th>
-              <th>賞金</th>
-              <th>備考</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for rn in r.runners[:6] %}
+
+        <div id="spoiler-banner-{{ r.course.race_no }}" class="spoiler-notice">
+          🔒 レース結果はネタバレ防止のため伏せています。「▶ レース再生」を押してゴールまでご覧ください。
+        </div>
+
+        <div id="revealed-body-{{ r.course.race_no }}" style="display:none;">
+          <div style="margin:6px 0;"><strong>ペース：</strong>{{ r.pace }}</div>
+          {% for line in r.commentary %}
+            <div>{{ line }}</div>
+          {% endfor %}
+          <table>
+            <thead>
               <tr>
-                <td>{{ rn.rank }}着</td>
-                <td>{{ rn.gate_no }}</td>
-                <td>{{ rn.horse_name }}</td>
-                <td>{{ rn.owner_label }}</td>
-                <td>{{ rn.jockey_name }}</td>
-                <td>{{ rn.chosen_style }}</td>
-                <td>{{ rn.odds }}倍</td>
-                <td>{{ "{:,}".format(rn.prize) }}円</td>
-                <td>{{ (rn.events + rn.triggered_skills)|join(" / ") }}</td>
+                <th>着順</th>
+                <th>馬番</th>
+                <th>馬名</th>
+                <th>所属</th>
+                <th>騎手</th>
+                <th>脚質</th>
+                <th>オッズ</th>
+                <th>賞金</th>
+                <th>備考</th>
               </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+            </thead>
+            <tbody id="result-tbody-{{ r.course.race_no }}">
+              <!-- 再生完了時に全出走馬（1着〜最下位）をJSで描画 -->
+            </tbody>
+          </table>
+        </div>
       </div>
     {% endfor %}
   {% endif %}
@@ -544,8 +561,9 @@
 
     const RACES_DATA = {{ races_json|safe }};
     let animId = null;
+    let activeRaceNo = null;
+    let forceFinishFlag = false;
 
-    // 12頭立て8枠制の枠番・馬番カラー（1白/2黒/3赤/4青/5-6黄/7-8緑/9-10橙/11-12桃）
     const GATE_COLORS = {
       1: "#ffffff",
       2: "#222222",
@@ -582,7 +600,19 @@
       return e * (1 - k) + l * k;
     }
 
-    function drawGallopingHorse(ctx, x, y, gateNo, phase, isFinished) {
+    /**
+     * 道中はややゆっくり進み、仕掛け〜直線（後半）からスピードを上げる進行カーブ
+     */
+    function paceCurveT(rawT) {
+      const t = Math.max(0, Math.min(1, rawT));
+      // 序盤〜中盤は少し抑え、終盤にかけてしっかり加速する曲線
+      return Math.pow(t, 1.32) * 0.82 + t * 0.18;
+    }
+
+    /**
+     * 右回り（右→左へ疾走）の馬＋騎手＋砂煙を描画
+     */
+    function drawGallopingHorseLeftward(ctx, x, y, gateNo, phase, isFinished) {
       const gateColor = GATE_COLORS[gateNo] || "#ffffff";
       const coatColor = COAT_COLORS[gateNo % COAT_COLORS.length];
       const amp = isFinished ? 0.25 : 1.0;
@@ -591,7 +621,7 @@
 
       ctx.save();
 
-      // 1. 地面の影 & 砂煙
+      // 1. 地面の影 & 砂煙（右→左へ進むため、砂煙は右側へ舞う）
       ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
       ctx.beginPath();
       ctx.ellipse(x, y + 11, 13, 3.2, 0, 0, Math.PI * 2);
@@ -600,24 +630,24 @@
       if (!isFinished) {
         for (let d = 0; d < 3; d++) {
           const dustPhase = (phase + d * 1.4) % 3.0;
-          const dx = x - 12 - dustPhase * 7;
+          const dx = x + 12 + dustPhase * 7;
           const dy = y + 9 - dustPhase * 2.2;
           const alpha = Math.max(0, 0.42 - dustPhase * 0.13);
-          ctx.fillStyle = `rgba(220, 235, 210, ${alpha})`;
+          ctx.fillStyle = `rgba(255, 240, 215, ${alpha})`;
           ctx.beginPath();
           ctx.arc(dx, dy, 2.2 + dustPhase * 0.8, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      // 2. しっぽ
+      // 2. しっぽ（右側へなびく）
       const tailWave = Math.sin(phase * 2 - 0.8) * 3.2 * amp;
       ctx.strokeStyle = "#1b1412";
       ctx.lineWidth = 2.6;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(x - 10, by - 1);
-      ctx.quadraticCurveTo(x - 17, by - 3 + tailWave, x - 20, by + 3 + tailWave);
+      ctx.moveTo(x + 10, by - 1);
+      ctx.quadraticCurveTo(x + 17, by - 3 + tailWave, x + 20, by + 3 + tailWave);
       ctx.stroke();
 
       // 3. 4本の脚のギャロップ
@@ -642,53 +672,53 @@
         ctx.stroke();
       }
 
-      drawLeg(x - 7, by + 2, bStride2, "#2c1d19");
-      drawLeg(x + 7, by + 2, fStride2, "#2c1d19");
+      drawLeg(x + 7, by + 2, bStride2, "#2c1d19");
+      drawLeg(x - 7, by + 2, fStride2, "#2c1d19");
 
       // 4. 胴体
       ctx.fillStyle = coatColor;
       ctx.beginPath();
-      ctx.ellipse(x, by, 12, 5.6, -0.05, 0, Math.PI * 2);
+      ctx.ellipse(x, by, 12, 5.6, 0.05, 0, Math.PI * 2);
       ctx.fill();
 
-      // ゼッケン（枠番カラー＋馬番）
+      // ゼッケン
       ctx.fillStyle = gateColor;
-      ctx.fillRect(x - 5.5, by - 4.5, 10, 7);
+      ctx.fillRect(x - 4.5, by - 4.5, 10, 7);
       ctx.strokeStyle = "#111";
       ctx.lineWidth = 0.8;
-      ctx.strokeRect(x - 5.5, by - 4.5, 10, 7);
+      ctx.strokeRect(x - 4.5, by - 4.5, 10, 7);
       ctx.fillStyle = DARK_GATES.has(gateNo) ? "#ffffff" : "#111111";
       ctx.font = "bold 8px sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(gateNo), x - 0.5, by - 1);
+      ctx.fillText(String(gateNo), x + 0.5, by - 1);
 
-      // 5. 首と頭
+      // 5. 首と頭（左向き）
       const neckNod = Math.sin(phase * 2 + 0.5) * 1.6 * amp;
       ctx.fillStyle = coatColor;
       ctx.beginPath();
-      ctx.moveTo(x + 8, by - 2);
-      ctx.lineTo(x + 15, by - 10 + neckNod);
-      ctx.lineTo(x + 20, by - 7 + neckNod);
-      ctx.lineTo(x + 12, by + 2);
+      ctx.moveTo(x - 8, by - 2);
+      ctx.lineTo(x - 15, by - 10 + neckNod);
+      ctx.lineTo(x - 20, by - 7 + neckNod);
+      ctx.lineTo(x - 12, by + 2);
       ctx.closePath();
       ctx.fill();
 
       // 耳
       ctx.beginPath();
-      ctx.moveTo(x + 14, by - 10 + neckNod);
-      ctx.lineTo(x + 13.5, by - 13.5 + neckNod);
-      ctx.lineTo(x + 16, by - 10 + neckNod);
+      ctx.moveTo(x - 14, by - 10 + neckNod);
+      ctx.lineTo(x - 13.5, by - 13.5 + neckNod);
+      ctx.lineTo(x - 16, by - 10 + neckNod);
       ctx.fill();
 
-      drawLeg(x - 8, by + 2.5, bStride1, coatColor);
-      drawLeg(x + 8, by + 2.5, fStride1, coatColor);
+      drawLeg(x + 8, by + 2.5, bStride1, coatColor);
+      drawLeg(x - 8, by + 2.5, fStride1, coatColor);
 
-      // 6. 騎手（枠番カラーの勝負服＆ヘルメット）
+      // 6. 騎手（左向きモンキー乗り）
       const riderY = by - 7.5 - bounce * 0.4;
       ctx.fillStyle = gateColor;
       ctx.beginPath();
-      ctx.ellipse(x + 1, riderY, 4.5, 3.2, 0.35, 0, Math.PI * 2);
+      ctx.ellipse(x - 1, riderY, 4.5, 3.2, -0.35, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#111";
       ctx.lineWidth = 0.8;
@@ -696,23 +726,65 @@
 
       ctx.fillStyle = gateColor;
       ctx.beginPath();
-      ctx.arc(x + 5.5, riderY - 3, 3.1, 0, Math.PI * 2);
+      ctx.arc(x - 5.5, riderY - 3, 3.1, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
+      // ヘルメットつば（左向き）
       ctx.strokeStyle = "#111";
       ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.moveTo(x + 7.5, riderY - 3.5);
-      ctx.lineTo(x + 10.5, riderY - 3.2);
+      ctx.moveTo(x - 7.5, riderY - 3.5);
+      ctx.lineTo(x - 10.5, riderY - 3.2);
       ctx.stroke();
 
       ctx.restore();
     }
 
+    /**
+     * レース結果（全着順・実況・オッズ・賞金・備考）を公開する
+     */
+    function revealRaceResult(race) {
+      const banner = document.getElementById(`spoiler-banner-${race.race_no}`);
+      const body = document.getElementById(`revealed-body-${race.race_no}`);
+      const tbody = document.getElementById(`result-tbody-${race.race_no}`);
+
+      if (banner) banner.style.display = "none";
+      if (body) body.style.display = "block";
+
+      if (tbody) {
+        const sortedRunners = [...race.runners].sort((a, b) => a.rank - b.rank);
+        tbody.innerHTML = "";
+        for (const rn of sortedRunners) {
+          const tr = document.createElement("tr");
+          if (rn.owner_label !== "NPC") {
+            tr.style.backgroundColor = "#fffde7";
+            tr.style.fontWeight = "bold";
+          }
+          tr.innerHTML = `
+            <td>${rn.rank}着</td>
+            <td>${rn.gate_no}番</td>
+            <td>${rn.horse_name}</td>
+            <td>${rn.owner_label}</td>
+            <td>${rn.jockey_name}</td>
+            <td>${rn.chosen_style}</td>
+            <td>${rn.odds}倍</td>
+            <td>${rn.prize_fmt}</td>
+            <td>${rn.notes || ""}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+      }
+    }
+
+    function finishRaceNow() {
+      forceFinishFlag = true;
+    }
+
     function closePlayer() {
       if (animId) cancelAnimationFrame(animId);
       animId = null;
+      activeRaceNo = null;
       const box = document.getElementById("race-player-box");
       if (box) box.style.display = "none";
     }
@@ -722,65 +794,77 @@
       if (!race) return;
 
       if (animId) cancelAnimationFrame(animId);
+      activeRaceNo = raceNo;
+      forceFinishFlag = false;
+
       const box = document.getElementById("race-player-box");
+      const slot = document.getElementById(`player-slot-${raceNo}`);
+      if (box && slot) {
+        slot.appendChild(box);
+        box.style.display = "block";
+      }
+
       const title = document.getElementById("player-title");
       const ticker = document.getElementById("player-ticker");
       const canvas = document.getElementById("race-canvas");
       const ctx = canvas.getContext("2d");
 
       canvas.height = 380;
-      box.style.display = "block";
-      title.textContent = `${race.name}（${race.venue}・${race.surface}${race.distance}m・${race.pace}）`;
+      title.textContent = `${race.name}（${race.venue}・${race.surface}${race.distance}m・右回り）`;
 
       const runnersByGate = [...race.runners].sort((a, b) => a.gate_no - b.gate_no);
 
-      const startX = 65;
-      const goalX = canvas.width - 70;
+      // 右回り：右側（goalSideX）スタート → 左側（goalLineX）ゴール
+      const goalLineX = 75;
+      const startLineX = canvas.width - 65;
+      const trackSpan = startLineX - goalLineX;
+
       const laneTop = 34;
       const laneGap = 28;
-      // 道中のスピードを落としてじっくり展開を見られる再生時間（11秒）
-      const durationMs = 11000;
+      const durationMs = 11500;
       const startTime = performance.now();
       const isDirt = race.surface === "ダート";
+      let revealedDone = false;
 
       function frame(now) {
-        const elapsed = now - startTime;
-        const t = Math.min(1.0, elapsed / durationMs);
+        const elapsed = forceFinishFlag ? durationMs : (now - startTime);
+        const rawT = Math.min(1.0, elapsed / durationMs);
+        const t = paceCurveT(rawT);
 
+        // ダートコース（園田・姫路）
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.fillStyle = isDirt ? "#8d6e63" : "#2e7d32";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        // 背景の流れ線もスピードに合わせて落ち着いた速さに調整
-        const scrollOffset = (elapsed * 0.14) % 80;
+        // 右→左へ走るため、背景の流れ線は右から左へスクロール
+        const scrollOffset = (elapsed * 0.13) % 80;
         ctx.strokeStyle = isDirt ? "rgba(255,235,205,0.16)" : "rgba(255,255,255,0.14)";
         ctx.lineWidth = 2;
-        for (let gx = startX - scrollOffset; gx < goalX; gx += 80) {
-          if (gx < startX) continue;
+        for (let gx = goalLineX + scrollOffset; gx <= startLineX; gx += 80) {
           ctx.beginPath();
           ctx.moveTo(gx, 14);
           ctx.lineTo(gx, canvas.height - 14);
           ctx.stroke();
         }
 
-        // 外ラチ・内ラチ
+        // 上下ラチ
         ctx.fillStyle = "#f5f5f5";
-        ctx.fillRect(startX - 10, 10, goalX - startX + 20, 4);
-        ctx.fillRect(startX - 10, canvas.height - 14, goalX - startX + 20, 4);
+        ctx.fillRect(goalLineX - 10, 10, trackSpan + 20, 4);
+        ctx.fillRect(goalLineX - 10, canvas.height - 14, trackSpan + 20, 4);
 
-        // スタート線・ゴール線
-        ctx.strokeStyle = "rgba(255,255,255,0.75)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(startX, 14);
-        ctx.lineTo(startX, canvas.height - 14);
-        ctx.stroke();
-
+        // ゴール線（左）とスタート線（右）
         ctx.strokeStyle = "#ffeb3b";
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(goalX, 14);
-        ctx.lineTo(goalX, canvas.height - 14);
+        ctx.moveTo(goalLineX, 14);
+        ctx.lineTo(goalLineX, canvas.height - 14);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(startLineX, 14);
+        ctx.lineTo(startLineX, canvas.height - 14);
         ctx.stroke();
 
         const positions = [];
@@ -791,56 +875,66 @@
           ctx.strokeStyle = "rgba(255,255,255,0.12)";
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(startX, y + 12);
-          ctx.lineTo(goalX, y + 12);
+          ctx.moveTo(goalLineX, y + 12);
+          ctx.lineTo(startLineX, y + 12);
           ctx.stroke();
 
-          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          // 右側スタート位置の横に馬番を表示
+          ctx.fillStyle = "rgba(255,255,255,0.88)";
           ctx.font = "bold 11px sans-serif";
-          ctx.textAlign = "right";
+          ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillText(`${rn.gate_no}番`, startX - 14, y);
+          ctx.fillText(`${rn.gate_no}番`, startLineX + 12, y);
 
           const rankFactor = 1.0 - (rn.rank - 1) * 0.022;
           const baseProgress = t * rankFactor;
           const styleOffset = styleBasePos(rn.chosen_style, t) * (1 - Math.abs(t - 0.5) * 0.4);
           const prog = Math.max(0, Math.min(1.03, baseProgress + styleOffset));
-          const x = startX + (goalX - startX) * prog;
 
-          // 脚の回転ピッチもスピードに合わせて自然に調整
-          const phase = elapsed * 0.015 + rn.gate_no * 0.9;
-          drawGallopingHorse(ctx, x, y, rn.gate_no, phase, t >= 1.0);
+          // 右（startLineX）から左（goalLineX）へ進むX座標
+          const x = startLineX - trackSpan * prog;
 
+          // 仕掛け〜直線で脚のピッチが少し上がる表現
+          const pitchMult = rawT > 0.65 ? 0.021 : 0.014;
+          const phase = elapsed * pitchMult + rn.gate_no * 0.9;
+          drawGallopingHorseLeftward(ctx, x, y, rn.gate_no, phase, rawT >= 1.0);
+
+          // 馬名ラベルは馬の右側（後ろ側）に表示して左の進行を遮らない
           ctx.textAlign = "left";
           ctx.fillStyle = rn.owner_label !== "NPC" ? "#ffeb3b" : "#ffffff";
           ctx.font = rn.owner_label !== "NPC" ? "bold 11px sans-serif" : "11px sans-serif";
           ctx.fillText(
             `[${rn.gate_no}] ${rn.horse_name} (${rn.chosen_style})`,
-            Math.min(goalX - 145, x + 23),
+            Math.min(startLineX - 140, x + 23),
             y + 2
           );
 
           positions.push({ prog, rn });
         });
 
+        // ゴール前までは画面上の進み具合（prog）順でリアルタイム実況
         positions.sort((a, b) => b.prog - a.prog);
         const top3Text = positions
           .slice(0, 3)
           .map((p, i) => `${i + 1}番手:[${p.rn.gate_no}]${p.rn.horse_name}`)
           .join(" / ");
 
-        if (t < 0.35) {
-          ticker.textContent = `【序盤】${top3Text}`;
-        } else if (t < 0.75) {
-          ticker.textContent = `【中盤〜3・4角】${top3Text}`;
-        } else if (t < 1.0) {
-          ticker.textContent = `【直線勝負】${top3Text}`;
+        if (rawT < 0.35) {
+          ticker.textContent = `【道中・序盤】${top3Text}`;
+        } else if (rawT < 0.65) {
+          ticker.textContent = `【道中・中盤】${top3Text}`;
+        } else if (rawT < 1.0) {
+          ticker.textContent = `【仕掛け〜直線加速】${top3Text}`;
         } else {
           const w = race.runners[0];
           ticker.textContent = `【ゴール確定】1着 [${w.gate_no}番] ${w.horse_name}（${w.jockey_name}・${w.odds}倍）｜ ${race.commentary[1] || ""}`;
+          if (!revealedDone) {
+            revealedDone = true;
+            revealRaceResult(race);
+          }
         }
 
-        if (t < 1.0) {
+        if (rawT < 1.0) {
           animId = requestAnimationFrame(frame);
         }
       }
@@ -848,8 +942,6 @@
       animId = requestAnimationFrame(frame);
     }
   </script>
-
-
 
 </body>
 </html>
