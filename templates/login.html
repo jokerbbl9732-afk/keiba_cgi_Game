@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>馬主ログイン・新規登録</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      background: #f4f6f4;
+      color: #222;
+      margin: 0;
+      padding: 24px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: #fff;
+      border: 1px solid #d5ddd5;
+      border-radius: 8px;
+      padding: 24px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      color: #1e6b38;
+    }
+    p.sub {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #555;
+      line-height: 1.5;
+    }
+    .field {
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: bold;
+      margin-bottom: 6px;
+    }
+    input[type="text"],
+    input[type="password"] {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      border: 1px solid #bbb;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+    button {
+      width: 100%;
+      padding: 11px;
+      background: #1e6b38;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #16522a;
+    }
+    .error-box {
+      background: #fdecea;
+      border: 1px solid #e57373;
+      color: #b71c1c;
+      padding: 10px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    .note {
+      margin-top: 14px;
+      font-size: 12px;
+      color: #666;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <h1>馬主ログイン / 新規登録</h1>
+    <p class="sub">馬主名とパスワードを入力してください。未登録の馬主名の場合は新規アカウントを作成し、資金1億円・初期馬セットで開始します。</p>
+
+    {% if error %}
+      <div class="error-box">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('login_route') }}">
+      <div class="field">
+        <label for="username">馬主名（ID）</label>
+        <input id="username" name="username" type="text" required autocomplete="username" />
+      </div>
+      <div class="field">
+        <label for="password">パスワード</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password" />
+      </div>
+      <button type="submit">ログイン / 開始する</button>
+    </form>
+
+    <div class="note">
+      ※テスト運用中のため、サーバー再起動時にメモリ上の馬主・レース状態は初期化されます。
+    </div>
+  </div>
+</body>
+</html>
