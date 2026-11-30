@@ -6,68 +6,90 @@ import random
 from typing import Dict, List, Optional, Tuple
 
 
-INITIAL_FUNDS = 100_000_000
-MAX_STARTER_BROODMARE_PRICE = 50_000_000
+class DistanceCategory(str, Enum):
+    """生産・繁殖用の距離カテゴリ区分（800〜2400m対応）"""
+    SHORT = "短距離(〜1200m)"
+    SHORT_MID = "短中距離(1200〜1550m)"
+    MID = "中距離(1550〜1900m)"
+    MID_LONG = "中長距離(1900〜2150m)"
+    LONG = "長距離(2150m〜)"
 
-ALL_STYLES_LIST = [
-    "大逃げ", "逃げ",
-    "逃先行", "先行", "好位",
-    "中団", "差し",
-    "まくり", "直勝負",
-]
+    @property
+    def center_distance(self) -> int:
+        mapping = {
+            DistanceCategory.SHORT: 1000,
+            DistanceCategory.SHORT_MID: 1400,
+            DistanceCategory.MID: 1700,
+            DistanceCategory.MID_LONG: 2000,
+            DistanceCategory.LONG: 2300,
+        }
+        return mapping[self]
+
+    @property
+    def default_range(self) -> Tuple[int, int]:
+        mapping = {
+            DistanceCategory.SHORT: (800, 1250),
+            DistanceCategory.SHORT_MID: (1150, 1600),
+            DistanceCategory.MID: (1400, 1900),
+            DistanceCategory.MID_LONG: (1700, 2200),
+            DistanceCategory.LONG: (1900, 2400),
+        }
+        return mapping[self]
 
 
 class GeneRank(str, Enum):
-    """遺伝ランク（A〜E）"""
+    """遺伝ランク（SS / S / A / B / C / D / E）"""
+    SS = "SS"
+    S = "S"
     A = "A"
     B = "B"
     C = "C"
     D = "D"
     E = "E"
 
+    @property
+    def variance_scale(self) -> float:
+        """能力の振れ幅係数"""
+        scale_map = {
+            GeneRank.SS: 1.45,
+            GeneRank.S: 1.30,
+            GeneRank.A: 1.15,
+            GeneRank.B: 1.00,
+            GeneRank.C: 0.90,
+            GeneRank.D: 0.80,
+            GeneRank.E: 0.70,
+        }
+        return scale_map[self]
+
+    @property
+    def bonus_offset(self) -> float:
+        """基礎能力への補正値"""
+        offset_map = {
+            GeneRank.SS: 4.5,
+            GeneRank.S: 2.5,
+            GeneRank.A: 1.0,
+            GeneRank.B: 0.0,
+            GeneRank.C: -1.0,
+            GeneRank.D: -2.5,
+            GeneRank.E: -4.5,
+        }
+        return offset_map[self]
+
 
 class GrowthType(str, Enum):
-    """成長型（ピークの前年まで成長する）"""
-    EARLY = "早熟"       # 3歳ピーク -> 2歳まで成長
-    NORMAL = "普通"      # 4歳ピーク -> 3歳まで成長
-    LATE = "遅め"        # 5歳ピーク -> 4歳まで成長
-    LATE_BLOOM = "晩成"  # 6歳ピーク -> 5歳まで成長
+    """成長型（早熟・普通・晩成・超晩成）"""
+    EARLY = "早熟"
+    NORMAL = "普通"
+    LATE = "晩成"
+    SUPER_LATE = "超晩成"
 
     @property
     def peak_age(self) -> int:
         return {
             GrowthType.EARLY: 3,
             GrowthType.NORMAL: 4,
-            GrowthType.LATE: 5,
-            GrowthType.LATE_BLOOM: 6,
-        }[self]
-
-    @property
-    def birth_stat_bonus(self) -> float:
-        return {
-            GrowthType.EARLY: 6.0,
-            GrowthType.NORMAL: 2.0,
-            GrowthType.LATE: 0.0,
-            GrowthType.LATE_BLOOM: -2.0,
-        }[self]
-
-
-class DistanceCategory(str, Enum):
-    """親馬の得意距離（5区分）"""
-    SHORT = "短"
-    SHORT_MID = "短中"
-    MID = "中"
-    MID_LONG = "中長"
-    LONG = "長"
-
-    @property
-    def center_distance(self) -> int:
-        return {
-            DistanceCategory.SHORT: 1000,
-            DistanceCategory.SHORT_MID: 1400,
-            DistanceCategory.MID: 1800,
-            DistanceCategory.MID_LONG: 2000,
-            DistanceCategory.LONG: 2200,
+            GrowthType.LATE: 6,
+            GrowthType.SUPER_LATE: 7,
         }[self]
 
 
@@ -76,107 +98,45 @@ class Broodmare:
     """繁殖牝馬データ"""
     id: str
     name: str
-    price: int = 20_000_000
-    owner_id: Optional[int] = None
-    is_starter_pool: bool = False
-    is_homebred: bool = False
-    stakes_wins: int = 0
-    total_wins: int = 0
-    base_speed: float = 60.0
-    base_sustain: float = 60.0
-    base_burst: float = 60.0
+    bloodline: str
+    distance_cat: DistanceCategory
+    base_speed: float
+    base_sustain: float
+    base_burst: float
     best_style: str = "先行"
-    distance_cat: DistanceCategory = DistanceCategory.MID
-    bloodline: str = "A系"
-
-    def stakes_bonus_factor(self) -> float:
-        return 1.0 + min(0.15, max(0, self.stakes_wins) * 0.025)
+    gene_rank: GeneRank = GeneRank.B
+    owner_id: Optional[int] = None
+    wins: int = 0
+    stakes_wins: int = 0
+    price: int = 30_000_000
 
 
 @dataclass
-class FoalSpec:
-    """生産された仔馬の初期スペック"""
+class Foal:
+    """生産された仔馬データ"""
     name: str
     sex: str
-    age: int = 2
-    gene_rank: GeneRank = GeneRank.C
-    growth_type: GrowthType = GrowthType.NORMAL
-    distance_apt: int = 1800
-    speed: float = 60.0
-    sustain: float = 60.0
-    burst: float = 60.0
-    best_style: str = "先行"
-    bloodline: str = "A系"
-    dam_id: str = ""
-    sire_id: str = ""
-
-
-def create_starter_broodmares() -> List[Broodmare]:
-    """初期登録時に選べる繁殖牝馬リスト（5,000万円以内）"""
-    return [
-        Broodmare(
-            id="starter_bm_1",
-            name="スタータークイーン",
-            price=45_000_000,
-            is_starter_pool=True,
-            stakes_wins=1,
-            total_wins=3,
-            base_speed=72.0,
-            base_sustain=68.0,
-            base_burst=66.0,
-            best_style="先行",
-            distance_cat=DistanceCategory.MID,
-            bloodline="A系",
-        ),
-        Broodmare(
-            id="starter_bm_2",
-            name="メイプルランナー",
-            price=30_000_000,
-            is_starter_pool=True,
-            stakes_wins=0,
-            total_wins=2,
-            base_speed=68.0,
-            base_sustain=64.0,
-            base_burst=68.0,
-            best_style="差し",
-            distance_cat=DistanceCategory.SHORT_MID,
-            bloodline="B系",
-        ),
-        Broodmare(
-            id="starter_bm_3",
-            name="サンライズベル",
-            price=18_000_000,
-            is_starter_pool=True,
-            stakes_wins=0,
-            total_wins=2,
-            base_speed=64.0,
-            base_sustain=66.0,
-            base_burst=60.0,
-            best_style="逃げ",
-            distance_cat=DistanceCategory.LONG,
-            bloodline="C系",
-        ),
-    ]
-
-
-def select_initial_setup(
-    chosen_broodmare: Optional[Broodmare] = None,
-) -> Tuple[int, Optional[Broodmare]]:
-    if chosen_broodmare is None:
-        return INITIAL_FUNDS, None
-
-    if chosen_broodmare.price > MAX_STARTER_BROODMARE_PRICE:
-        raise ValueError(
-            f"初期選択できる繁殖牝馬は{MAX_STARTER_BROODMARE_PRICE:,}円以内です"
-        )
-
-    remaining_funds = INITIAL_FUNDS - chosen_broodmare.price
-    chosen_broodmare.is_starter_pool = False
-    return remaining_funds, chosen_broodmare
+    age: int
+    sire_id: str
+    sire_name: str
+    dam_id: str
+    dam_name: str
+    bloodline: str
+    gene_rank: GeneRank
+    growth_type: GrowthType
+    best_style: str
+    distance_apt: int
+    distance_min: int
+    distance_max: int
+    speed: float
+    sustain: float
+    burst: float
+    max_stamina_hp: float
 
 
 def can_enter_broodmare(total_wins: int) -> bool:
-    return total_wins >= 2
+    """牝馬の繁殖牝馬入り条件：通算1勝以上"""
+    return total_wins >= 1
 
 
 def retire_mare_to_broodmare(
@@ -190,14 +150,14 @@ def retire_mare_to_broodmare(
     burst: float,
     best_style: str,
     distance_apt: int,
-    bloodline: str,
-    owner_id: int,
-    market_value: int = 25_000_000,
+    bloodline: str = "A系",
+    owner_id: Optional[int] = None,
+    gene_rank: GeneRank = GeneRank.B,
 ) -> Optional[Broodmare]:
+    """引退した牝馬が通算1勝以上なら繁殖牝馬へ転身させる"""
     if horse_sex != "牝" or not can_enter_broodmare(total_wins):
         return None
 
-    stakes_bonus = min(0.15, max(0, stakes_wins) * 0.025)
     if distance_apt <= 1200:
         dist_cat = DistanceCategory.SHORT
     elif distance_apt <= 1550:
@@ -212,77 +172,137 @@ def retire_mare_to_broodmare(
     return Broodmare(
         id=f"bm_{horse_id}",
         name=horse_name,
-        price=int(market_value * (1.0 + stakes_bonus)),
-        owner_id=owner_id,
-        is_starter_pool=False,
-        is_homebred=True,
-        stakes_wins=stakes_wins,
-        total_wins=total_wins,
-        base_speed=round(min(95.0, speed * (1.0 + stakes_bonus * 0.5)), 1),
-        base_sustain=round(min(95.0, sustain * (1.0 + stakes_bonus * 0.5)), 1),
-        base_burst=round(min(95.0, burst * (1.0 + stakes_bonus * 0.5)), 1),
-        best_style=best_style,
-        distance_cat=dist_cat,
         bloodline=bloodline,
+        distance_cat=dist_cat,
+        base_speed=round(speed, 1),
+        base_sustain=round(sustain, 1),
+        base_burst=round(burst, 1),
+        best_style=best_style,
+        gene_rank=gene_rank,
+        owner_id=owner_id,
+        wins=total_wins,
+        stakes_wins=stakes_wins,
+        price=0,
     )
 
 
-def roll_random_gene_rank() -> GeneRank:
-    return random.choice(list(GeneRank))
+def create_starter_broodmares() -> List[Broodmare]:
+    """初期資金1億円から3,000万円で購入できるスターター繁殖牝馬一覧"""
+    return [
+        Broodmare(
+            id="bm_starter_1",
+            name="サニーブロッサム",
+            bloodline="A系",
+            distance_cat=DistanceCategory.MID,
+            base_speed=72.0,
+            base_sustain=70.0,
+            base_burst=69.0,
+            best_style="先行",
+            gene_rank=GeneRank.B,
+            price=30_000_000,
+        ),
+        Broodmare(
+            id="bm_starter_2",
+            name="メイプルランナー",
+            bloodline="B系",
+            distance_cat=DistanceCategory.SHORT_MID,
+            base_speed=74.0,
+            base_sustain=68.0,
+            base_burst=71.0,
+            best_style="差し",
+            gene_rank=GeneRank.B,
+            price=30_000_000,
+        ),
+        Broodmare(
+            id="bm_starter_3",
+            name="ノームステイヤー",
+            bloodline="C系",
+            distance_cat=DistanceCategory.MID_LONG,
+            base_speed=69.0,
+            base_sustain=75.0,
+            base_burst=70.0,
+            best_style="好位",
+            gene_rank=GeneRank.B,
+            price=30_000_000,
+        ),
+    ]
 
 
-def roll_growth_type() -> GrowthType:
-    return random.choice(list(GrowthType))
+def select_initial_setup(
+    chosen_broodmare: Optional[Broodmare],
+    initial_funds: int = 100_000_000,
+) -> Tuple[int, Optional[Broodmare]]:
+    """初期資金1億円から繁殖牝馬（3,000万円）を購入した場合の残高と繁殖牝馬を返す"""
+    if chosen_broodmare is None:
+        return initial_funds, None
+
+    cost = chosen_broodmare.price
+    if initial_funds < cost:
+        raise ValueError("初期資金が不足しています。")
+
+    owned = Broodmare(
+        id=chosen_broodmare.id,
+        name=chosen_broodmare.name,
+        bloodline=chosen_broodmare.bloodline,
+        distance_cat=chosen_broodmare.distance_cat,
+        base_speed=chosen_broodmare.base_speed,
+        base_sustain=chosen_broodmare.base_sustain,
+        base_burst=chosen_broodmare.base_burst,
+        best_style=chosen_broodmare.best_style,
+        gene_rank=chosen_broodmare.gene_rank,
+        owner_id=1,
+        wins=chosen_broodmare.wins,
+        stakes_wins=chosen_broodmare.stakes_wins,
+        price=cost,
+    )
+    return initial_funds - cost, owned
 
 
 def change_gene_rank(
     current_funds: int,
-    cost: int,
+    cost: int = 5_000_000,
     target_rank: Optional[GeneRank] = None,
 ) -> Tuple[int, GeneRank]:
+    """資金を消費して遺伝ランクを変更する（指定なしならランダム）"""
     if current_funds < cost:
-        raise ValueError("資金が不足しています")
-    new_rank = target_rank if target_rank is not None else random.choice(list(GeneRank))
+        raise ValueError("遺伝ランク変更に必要な資金が不足しています。")
+
+    if target_rank is not None:
+        new_rank = target_rank
+    else:
+        pool = list(GeneRank)
+        weights = [4, 8, 16, 28, 22, 14, 8]
+        new_rank = random.choices(pool, weights=weights, k=1)[0]
+
     return current_funds - cost, new_rank
 
 
-def inherit_distance_aptitude(
-    dam_dist: DistanceCategory,
-    sire_dist: DistanceCategory,
+def _blend_stat(
+    dam_val: float,
+    sire_val: float,
     gene_rank: GeneRank,
-) -> int:
-    base_dist = (dam_dist.center_distance + sire_dist.center_distance) / 2.0
-    spread_map: Dict[GeneRank, float] = {
-        GeneRank.A: 120.0,
-        GeneRank.B: 180.0,
-        GeneRank.C: 240.0,
-        GeneRank.D: 300.0,
-        GeneRank.E: 360.0,
-    }
-    spread = spread_map.get(gene_rank, 240.0)
-    raw_dist = base_dist + random.uniform(-spread, spread)
-    return max(800, min(2400, int(round(raw_dist / 50.0) * 50)))
+    sire_stakes_wins: int = 0,
+) -> float:
+    """父母の能力・遺伝ランク・種牡馬の重賞実績を反映して仔馬の能力を算出"""
+    avg = (dam_val + sire_val) / 2.0
+    stakes_bonus = min(4.0, sire_stakes_wins * 0.4)
+    spread = 6.5 * gene_rank.variance_scale
+    raw = avg + gene_rank.bonus_offset + stakes_bonus + random.uniform(-spread, spread)
+    return round(max(45.0, min(99.0, raw)), 1)
 
 
-def _apply_gene_rank_to_stat(base_val: float, gene_rank: GeneRank) -> float:
-    if gene_rank == GeneRank.A:
-        val = base_val + random.uniform(-3.0, 4.0)
-    elif gene_rank == GeneRank.B:
-        val = base_val + random.uniform(-6.0, 7.0)
-    elif gene_rank == GeneRank.C:
-        val = base_val + random.uniform(-10.0, 11.0)
-    elif gene_rank == GeneRank.D:
-        if random.random() < 0.40:
-            val = base_val + random.uniform(10.0, 18.0)
-        else:
-            val = base_val + random.uniform(-12.0, 5.0)
-    else:
-        if random.random() < 0.20:
-            val = base_val + random.uniform(18.0, 28.0)
-        else:
-            val = base_val + random.uniform(-18.0, 4.0)
-
-    return round(max(20.0, min(100.0, val)), 1)
+def _choose_growth_type(dam_bloodline: str, sire_bloodline: str) -> GrowthType:
+    """血統の組み合わせに応じて成長型を決定"""
+    pair = {dam_bloodline, sire_bloodline}
+    if "C系" in pair and random.random() < 0.45:
+        return random.choice([GrowthType.LATE, GrowthType.SUPER_LATE])
+    if "B系" in pair and random.random() < 0.40:
+        return random.choice([GrowthType.EARLY, GrowthType.NORMAL])
+    return random.choices(
+        [GrowthType.EARLY, GrowthType.NORMAL, GrowthType.LATE, GrowthType.SUPER_LATE],
+        weights=[22, 38, 26, 14],
+        k=1,
+    )[0]
 
 
 def breed_foal(
@@ -293,41 +313,67 @@ def breed_foal(
     sire_speed: float,
     sire_sustain: float,
     sire_burst: float,
-    sire_distance_cat: DistanceCategory = DistanceCategory.MID,
+    sire_distance_cat: DistanceCategory,
     sire_stakes_wins: int = 0,
-    compatibility_mult: float = 1.0,
-    foal_name: str = "未定馬",
+    foal_name: str = "名無しの仔馬",
     gene_rank: Optional[GeneRank] = None,
-) -> FoalSpec:
+) -> Foal:
+    """繁殖牝馬と種牡馬から仔馬（距離適性レンジ・個体別最大体力・血統情報付き）を生産"""
+    rank = gene_rank if gene_rank is not None else dam.gene_rank
     sex = random.choice(["牡", "牝"])
-    chosen_gene = gene_rank if gene_rank is not None else roll_random_gene_rank()
-    growth_type = roll_growth_type()
-    growth_bonus = growth_type.birth_stat_bonus
+    age = 2
+    growth_type = _choose_growth_type(dam.bloodline, sire_bloodline)
 
-    dam_mult = dam.stakes_bonus_factor()
-    sire_mult = 1.0 + min(0.15, max(0, sire_stakes_wins) * 0.025)
-    combined_mult = ((dam_mult + sire_mult) / 2.0) * compatibility_mult
+    speed = _blend_stat(dam.base_speed, sire_speed, rank, sire_stakes_wins)
+    sustain = _blend_stat(dam.base_sustain, sire_sustain, rank, sire_stakes_wins)
+    burst = _blend_stat(dam.base_burst, sire_burst, rank, sire_stakes_wins)
 
-    avg_speed = ((dam.base_speed + sire_speed) / 2.0) * combined_mult + growth_bonus
-    avg_sustain = ((dam.base_sustain + sire_sustain) / 2.0) * combined_mult + growth_bonus
-    avg_burst = ((dam.base_burst + sire_burst) / 2.0) * combined_mult + growth_bonus
+    # 中心距離と適性幅（distance_min 〜 distance_max）を算出
+    dam_center = dam.distance_cat.center_distance
+    sire_center = sire_distance_cat.center_distance
+    center_dist = int(round((dam_center + sire_center) / 2.0 / 100.0) * 100)
+    center_dist = max(900, min(2300, center_dist))
 
-    best_style = dam.best_style if random.random() < 0.65 else random.choice(ALL_STYLES_LIST)
-    bloodline = dam.bloodline if random.random() < 0.5 else sire_bloodline
-    distance_apt = inherit_distance_aptitude(dam.distance_cat, sire_distance_cat, chosen_gene)
+    half_span = random.choice([200, 250, 300])
+    distance_min = max(800, center_dist - half_span)
+    distance_max = min(2400, center_dist + half_span)
+    distance_apt = int(round((distance_min + distance_max) / 2.0 / 10.0) * 10)
 
-    return FoalSpec(
+    # 個体ごとにバラつく最大体力（父母の持続力＋遺伝ランク＋個体差で 85.0〜135.0）
+    base_hp = 92.0 + (sustain - 65.0) * 0.65 + random.uniform(-10.0, 14.0)
+    if rank in (GeneRank.SS, GeneRank.S):
+        base_hp += random.uniform(3.0, 7.0)
+    max_stamina_hp = round(max(85.0, min(135.0, base_hp)), 1)
+
+    style_pool: Dict[str, List[str]] = {
+        "短距離(〜1200m)": ["大逃げ", "逃げ", "逃先行", "先行"],
+        "短中距離(1200〜1550m)": ["逃先行", "先行", "好位", "差し", "まくり"],
+        "中距離(1550〜1900m)": ["先行", "好位", "中団", "差し", "まくり"],
+        "中長距離(1900〜2150m)": ["好位", "中団", "差し", "直勝負"],
+        "長距離(2150m〜)": ["中団", "差し", "直勝負"],
+    }
+    candidates = style_pool.get(dam.distance_cat.value, ["先行", "好位", "差し"])
+    if dam.best_style not in candidates:
+        candidates = candidates + [dam.best_style]
+    best_style = random.choice(candidates)
+
+    return Foal(
         name=foal_name,
         sex=sex,
-        age=2,
-        gene_rank=chosen_gene,
-        growth_type=growth_type,
-        distance_apt=distance_apt,
-        speed=_apply_gene_rank_to_stat(avg_speed, chosen_gene),
-        sustain=_apply_gene_rank_to_stat(avg_sustain, chosen_gene),
-        burst=_apply_gene_rank_to_stat(avg_burst, chosen_gene),
-        best_style=best_style,
-        bloodline=bloodline,
-        dam_id=dam.id,
+        age=age,
         sire_id=sire_id,
+        sire_name=sire_name,
+        dam_id=dam.id,
+        dam_name=dam.name,
+        bloodline=f"{dam.bloodline}×{sire_bloodline}",
+        gene_rank=rank,
+        growth_type=growth_type,
+        best_style=best_style,
+        distance_apt=distance_apt,
+        distance_min=distance_min,
+        distance_max=distance_max,
+        speed=speed,
+        sustain=sustain,
+        burst=burst,
+        max_stamina_hp=max_stamina_hp,
     )
