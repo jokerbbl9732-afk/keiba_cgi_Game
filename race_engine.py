@@ -362,7 +362,7 @@ def simulate_race(
     scored: List[Tuple[float, int, RaceEntry, RaceEffect, List[str]]] = []
     raw_powers: List[float] = []
 
-        for gate_idx, ent in enumerate(entries, start=1):
+    for gate_idx, ent in enumerate(entries, start=1):
         h = ent.horse
         j = ent.jockey
         events: List[str] = []
