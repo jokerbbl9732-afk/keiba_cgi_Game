@@ -201,7 +201,7 @@ class WorldState:
     def find_stallion(self, st_id: str) -> Optional[Stallion]:
         return next((s for s in self.stallions if s.id == st_id), None)
 
-        def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
+    def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
         return OwnerViewState(
             owner_id=owner.owner_id,
             owner_name=owner.username,
