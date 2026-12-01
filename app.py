@@ -4,7 +4,59 @@ import json
 import os
 import uuid
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
+def _is_horse_registered_anywhere(horse_id: str) -> bool:
+    for week_map in WORLD.entries_by_week.values():
+        for r_entries in week_map.values():
+            if any(ent.horse.id == horse_id for ent in r_entries):
+                return True
+    return False
+
+
+def _can_rename_before_debut(horse: Horse, owner_id: int) -> Tuple[bool, str]:
+    if horse.owner_id != owner_id or horse.is_npc:
+        return False, "自分の所有馬のみ名前を変更できます。"
+    if horse.retired:
+        return False, "引退済みの馬の名前は変更できません。"
+    if (
+        horse.wins > 0
+        or getattr(horse, "starts", 0) > 0
+        or _is_horse_registered_anywhere(horse.id)
+    ):
+        return False, "デビュー済みまたは出走登録中の馬は名前を変更できません。"
+    return True, ""
+
+
+@app.route("/rename_horse/<horse_id>", methods=["POST"])
+def rename_horse_route(horse_id: str):
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
+    if not horse:
+        owner.messages.append("対象の馬が見つかりませんでした。")
+        return redirect(url_for("index"))
+
+    allowed, reason = _can_rename_before_debut(horse, owner.owner_id)
+    if not allowed:
+        owner.messages.append(reason)
+        return redirect(url_for("index"))
+
+    new_name = request.form.get("new_name", "").strip()
+    if not new_name:
+        owner.messages.append("新しい馬名を入力してください。")
+        return redirect(url_for("index"))
+    if len(new_name) > 16:
+        owner.messages.append("馬名は16文字以内で入力してください。")
+        return redirect(url_for("index"))
+
+    old_name = horse.name
+    horse.name = new_name
+    owner.messages.append(f"デビュー前の馬名を変更しました：「{old_name}」→「{new_name}」")
+    return redirect(url_for("index"))
+
 
 from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
