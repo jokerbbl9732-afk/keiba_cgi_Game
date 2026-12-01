@@ -67,48 +67,35 @@ class OwnerViewState:
     owner_id: int
     owner_name: str
     funds: int
+    clock: GameClock
     broodmares: List[Broodmare]
     stallions: List[Stallion]
     player_jockey: Jockey
     npc_jockeys: List[Jockey]
     ride_priority: RidePriorityMode
     messages: List[str]
-    _all_horses: List[Horse]
+    horses: List[Horse]
+    last_week_summary: Optional[WeekSummary] = None
 
     @property
-    def horses(self) -> List[Horse]:
-        return self._all_horses
+    def _all_horses(self) -> List[Horse]:
+        return self.horses
 
     def active_horses(self) -> List[Horse]:
         return [
-            h for h in self._all_horses
+            h for h in self.horses
             if not h.is_npc and not h.retired and h.owner_id == self.owner_id
         ]
 
     def retired_horses(self) -> List[Horse]:
         return [
-            h for h in self._all_horses
+            h for h in self.horses
             if not h.is_npc and h.retired and h.owner_id == self.owner_id
         ]
 
     def available_jockeys(self) -> List[Jockey]:
         return [self.player_jockey] + self.npc_jockeys
 
-
-    def active_horses(self) -> List[Horse]:
-        return [
-            h for h in self._all_horses
-            if not h.is_npc and not h.retired and h.owner_id == self.owner_id
-        ]
-
-    def retired_horses(self) -> List[Horse]:
-        return [
-            h for h in self._all_horses
-            if not h.is_npc and h.retired and h.owner_id == self.owner_id
-        ]
-
-    def available_jockeys(self) -> List[Jockey]:
-        return [self.player_jockey] + self.npc_jockeys
 
 
 class WorldState:
@@ -122,8 +109,8 @@ class WorldState:
                 name="ベース種牡馬キング",
                 owner_id=0,
                 stakes_wins=2,
-                speed=78.0,
-                sustain=75.0,
+                speed=98.0,
+                sustain=85.0,
                 burst=74.0,
                 best_style="先行",
                 distance_cat=DistanceCategory.MID,
@@ -152,8 +139,8 @@ class WorldState:
             name=f"{username}専属騎手",
             is_npc=False,
             owner_id=owner_id,
-            nige=65.0,
-            senkou=65.0,
+            nige=75.0,
+            senkou=75.0,
             sashi=62.0,
             oikomi=60.0,
             skill_desc="自馬騎乗で4脚質が成長",
@@ -171,7 +158,7 @@ class WorldState:
             distance_apt=1700,
             distance_min=1400,
             distance_max=2000,
-            speed=74.0,
+            speed=94.0,
             sustain=70.0,
             burst=68.0,
             max_stamina_hp=105.0,
@@ -214,7 +201,7 @@ class WorldState:
     def find_stallion(self, st_id: str) -> Optional[Stallion]:
         return next((s for s in self.stallions if s.id == st_id), None)
 
-    def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
+        def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
         return OwnerViewState(
             owner_id=owner.owner_id,
             owner_name=owner.username,
