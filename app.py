@@ -48,8 +48,8 @@ def rename_horse_route(horse_id: str):
     if not new_name:
         owner.messages.append("新しい馬名を入力してください。")
         return redirect(url_for("index"))
-    if len(new_name) > 16:
-        owner.messages.append("馬名は16文字以内で入力してください。")
+    if len(new_name) > 9:
+        owner.messages.append("馬名は9文字以内で入力してください。")
         return redirect(url_for("index"))
 
     old_name = horse.name
@@ -796,6 +796,15 @@ def change_gene_route(horse_id: str):
         except ValueError as e:
             owner.messages.append(str(e))
     return redirect(url_for("index"))
+
+
+@app.route("/rename_horse/<horse_id>", methods=["POST"])
+def rename_horse_route(horse_id: str):
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+    ...
 
 
 if __name__ == "__main__":
