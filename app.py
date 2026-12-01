@@ -62,18 +62,37 @@ class OwnerAccount:
 
 
 @dataclass
+
+@dataclass
 class OwnerViewState:
     """テンプレート互換のための馬主視点ビュー"""
     owner_id: int
     owner_name: str
     funds: int
+    clock: GameClock
     broodmares: List[Broodmare]
     stallions: List[Stallion]
     player_jockey: Jockey
     npc_jockeys: List[Jockey]
     ride_priority: RidePriorityMode
     messages: List[str]
-    _all_horses: List[Horse]
+    horses: List[Horse]
+    last_week_summary: Optional[WeekSummary] = None
+
+    def active_horses(self) -> List[Horse]:
+        return [
+            h for h in self.horses
+            if not h.is_npc and not h.retired and h.owner_id == self.owner_id
+        ]
+
+    def retired_horses(self) -> List[Horse]:
+        return [
+            h for h in self.horses
+            if not h.is_npc and h.retired and h.owner_id == self.owner_id
+        ]
+
+    def available_jockeys(self) -> List[Jockey]:
+        return [self.player_jockey] + self.npc_jockeys
 
     def active_horses(self) -> List[Horse]:
         return [
