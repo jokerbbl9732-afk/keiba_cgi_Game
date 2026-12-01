@@ -339,7 +339,6 @@ def _build_npc_field(
 
 
 def simulate_race(
-horse.starts += 1
     course: RaceCourse,
     player_entries: List[RaceEntry],
     current_week: int,
@@ -356,7 +355,7 @@ horse.starts += 1
     entries: List[RaceEntry] = list(player_entries[:field_size])
     if len(entries) < field_size:
         entries.extend(_build_npc_field(course, field_size - len(entries), npc_jockeys))
-
+　　　
     random.shuffle(entries)
     pace = determine_pace([e.chosen_style for e in entries])
     base_cost = get_base_stamina_cost(course.race_class, course.is_stakes)
@@ -364,12 +363,14 @@ horse.starts += 1
     scored: List[Tuple[float, int, RaceEntry, RaceEffect, List[str]]] = []
     raw_powers: List[float] = []
 
-    for gate_idx, ent in enumerate(entries, start=1):
+        for gate_idx, ent in enumerate(entries, start=1):
         h = ent.horse
         j = ent.jockey
         events: List[str] = []
 
+        h.starts += 1
         h.consecutive_races += 1
+
         ren_tou_mult = 1.0
         if h.consecutive_races >= 2:
             ren_tou_mult = 1.5 + (h.consecutive_races - 2) * 0.5
