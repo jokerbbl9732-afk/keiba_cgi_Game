@@ -217,12 +217,25 @@
           <th>調子</th>
           <th>戦績</th>
           <th>偶数月メニュー / 操作</th>
-          {% if h.wins == 0 and (h.starts is not defined or h.starts == 0) %}
-  <form action="{{ url_for('rename_horse_route', horse_id=h.id) }}" method="post" style="display:flex; gap:4px; margin-top:6px;">
-    <input type="text" name="new_name" maxlength="16" placeholder="馬名変更(無料)" required style="width:110px;">
-    <button type="submit">変更</button>
-  </form>
-{% endif %}
+                      <td>
+              <form action="{{ url_for('set_menu_route', horse_id=h.id) }}" method="post" style="display:inline;">
+                ...
+              </form>
+              <form action="{{ url_for('retire_horse_route', horse_id=h.id) }}" method="post" style="display:inline;">
+                <button type="submit" class="btn-sub">引退</button>
+              </form>
+              <form action="{{ url_for('change_gene_route', horse_id=h.id) }}" method="post" style="display:inline;">
+                ...
+              </form>
+
+              {% if h.wins == 0 and (h.starts is not defined or h.starts == 0) %}
+                <form action="{{ url_for('rename_horse_route', horse_id=h.id) }}" method="post" style="display:flex; gap:4px; margin-top:6px;">
+                  <input type="text" name="new_name" maxlength="9" placeholder="馬名変更(無料・9字迄)" required style="width:130px;">
+                  <button type="submit">変更</button>
+                </form>
+              {% endif %}
+            </td>
+
 
         </tr>
       </thead>
