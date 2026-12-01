@@ -113,6 +113,7 @@ class Horse:
     training_menu: EvenMonthMenu = EvenMonthMenu.BALANCE_UP
     sire_name: str = "不明"
     dam_name: str = "不明"
+    starts: int = 0
     wins: int = 0
     stakes_wins: int = 0
     total_prize: int = 0
@@ -270,7 +271,6 @@ def _apply_class_result(horse: Horse, rank: int) -> Optional[str]:
     - Bクラス：1着でAクラス昇格
     """
     if horse.horse_class == "新馬":
-starts: int = 0
         if rank == 1:
             if horse.age <= 2:
                 horse.horse_class = "Aクラス"
