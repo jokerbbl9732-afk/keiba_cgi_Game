@@ -218,14 +218,17 @@ class WorldState:
             owner_id=owner.owner_id,
             owner_name=owner.username,
             funds=owner.funds,
+            clock=self.clock,
             broodmares=owner.broodmares,
             stallions=self.stallions,
             player_jockey=owner.player_jockey,
             npc_jockeys=self.npc_jockeys,
             ride_priority=owner.ride_priority,
             messages=owner.messages,
-            _all_horses=self.horses,
+            horses=self.horses,
+            last_week_summary=self.last_week_summary,
         )
+
 
     def _apply_completed_events(self, events: List[CompletedWeekEvent]) -> None:
         if not events:
