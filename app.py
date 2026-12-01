@@ -230,3 +230,572 @@ class WorldState:
                         earned_by_owner.get(h_obj.owner_id, 0) + prize
                     )
 
+            for oid, earned in earned_by_owner.items():
+                acc = self.get_owner(oid)
+                if acc:
+                    acc.funds += earned
+                    acc.messages.append(
+                        f"[{ev.summary.clock_label}] のレースで賞金 {earned:,}円 を獲得しました！"
+                    )
+            earned_by_owner.clear()
+
+            if ev.summary.month_logs:
+                for acc in self.owners.values():
+                    acc.messages.extend(ev.summary.month_logs)
+
+    def sync_time(self) -> None:
+        ref_owner = next(iter(self.owners.values()), None)
+        priority = ref_owner.ride_priority if ref_owner else RidePriorityMode.FIRST_COME
+        broodmares_pool: List[Broodmare] = []
+        for acc in self.owners.values():
+            broodmares_pool.extend(acc.broodmares)
+
+        events = sync_auto_schedule(
+            clock=self.clock,
+            horses=self.horses,
+            entries_by_week=self.entries_by_week,
+            broodmares=broodmares_pool,
+            stallions=self.stallions,
+            runtime=self.schedule,
+            npc_jockeys=self.npc_jockeys,
+            ride_priority=priority,
+        )
+        self._apply_completed_events(events)
+
+    def advance_week_manually(self, actor: OwnerAccount) -> None:
+        broodmares_pool: List[Broodmare] = []
+        for acc in self.owners.values():
+            broodmares_pool.extend(acc.broodmares)
+
+        event = run_one_week_manual(
+            clock=self.clock,
+            horses=self.horses,
+            entries_by_week=self.entries_by_week,
+            broodmares=broodmares_pool,
+            stallions=self.stallions,
+            runtime=self.schedule,
+            npc_jockeys=self.npc_jockeys,
+            ride_priority=actor.ride_priority,
+        )
+        self._apply_completed_events([event])
+
+
+WORLD = WorldState()
+
+
+def current_owner() -> Optional[OwnerAccount]:
+    raw_id = session.get("owner_id")
+    if raw_id is None:
+        return None
+    owner = WORLD.get_owner(int(raw_id))
+    if owner is None:
+        session.pop("owner_id", None)
+    return owner
+
+
+def _is_horse_registered_anywhere(horse_id: str) -> bool:
+    for week_map in WORLD.entries_by_week.values():
+        for r_entries in week_map.values():
+            if any(ent.horse.id == horse_id for ent in r_entries):
+                return True
+    return False
+
+
+def _can_rename_before_debut(horse: Horse, owner_id: int) -> Tuple[bool, str]:
+    if horse.owner_id != owner_id or horse.is_npc:
+        return False, "自分の所有馬のみ名前を変更できます。"
+    if horse.retired:
+        return False, "引退済みの馬の名前は変更できません。"
+    if (
+        horse.wins > 0
+        or getattr(horse, "starts", 0) > 0
+        or _is_horse_registered_anywhere(horse.id)
+    ):
+        return False, "デビュー済みまたは出走登録中の馬は名前を変更できません。"
+    return True, ""
+
+
+def _serialize_race_results(results: List[RaceResult]) -> List[dict]:
+    payload = []
+    for r in results:
+        payload.append(
+            {
+                "race_no": r.course.race_no,
+                "name": r.course.name,
+                "venue": r.course.venue,
+                "surface": r.course.surface,
+                "distance": r.course.distance,
+                "track_condition": r.course.track_condition,
+                "pace": r.pace,
+                "commentary": r.commentary,
+                "runners": [
+                    {
+                        "rank": rn.rank,
+                        "gate_no": rn.gate_no,
+                        "horse_name": rn.horse_name,
+                        "owner_label": rn.owner_label,
+                        "jockey_name": rn.jockey_name,
+                        "chosen_style": rn.chosen_style,
+                        "odds": rn.odds,
+                        "prize": rn.prize,
+                        "prize_fmt": f"{rn.prize:,}円",
+                        "notes": " / ".join(rn.events + rn.triggered_skills),
+                    }
+                    for rn in r.runners
+                ],
+            }
+        )
+    return payload
+
+
+def _build_races_payload(
+    summary: Optional[WeekSummary],
+    partial_results: Optional[List[RaceResult]] = None,
+) -> str:
+    if partial_results:
+        return json.dumps(_serialize_race_results(partial_results), ensure_ascii=False)
+    if not summary:
+        return "[]"
+    return json.dumps(_serialize_race_results(summary.race_results), ensure_ascii=False)
+
+
+def _build_horses_detail_payload(horses: List[Horse], owners: Dict[int, OwnerAccount]) -> str:
+    items = {}
+    for h in horses:
+        if h.is_npc:
+            continue
+        owner_acc = owners.get(h.owner_id) if h.owner_id is not None else None
+        owner_text = owner_acc.username if owner_acc else (f"馬主#{h.owner_id}" if h.owner_id else "-")
+        items[h.id] = {
+            "id": h.id,
+            "name": h.name,
+            "owner_name": owner_text,
+            "sex": h.sex,
+            "age": h.age,
+            "retired": h.retired,
+            "horse_class": h.horse_class,
+            "growth_type": f"{h.growth_type.value}（ピーク{h.growth_type.peak_age}歳）",
+            "best_style": h.best_style,
+            "distance_range": f"{h.distance_min}m 〜 {h.distance_max}m（前後100mまで許容）",
+            "speed": h.speed,
+            "sustain": h.sustain,
+            "burst": h.burst,
+            "stamina_hp": h.stamina_hp,
+            "max_stamina_hp": h.max_stamina_hp,
+            "condition": h.condition.value,
+            "wins": h.wins,
+            "stakes_wins": h.stakes_wins,
+            "total_prize": f"{h.total_prize:,}円",
+            "sire_name": h.sire_name,
+            "dam_name": h.dam_name,
+            "training_menu": h.training_menu.value,
+            "pace_aptitude": h.pace_aptitude.value if h.retired else "非公開（引退後に判明）",
+            "venue_aptitude": h.venue_aptitude.value if h.retired else "非公開（引退後に判明）",
+            "retire_reason": h.retire_reason or "-",
+        }
+    return json.dumps(items, ensure_ascii=False)
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login_route():
+    WORLD.sync_time()
+    error: Optional[str] = None
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        if not username or not password:
+            error = "馬主名とパスワードの両方を入力してください。"
+        else:
+            existing_id = WORLD.username_to_id.get(username)
+            if existing_id is not None:
+                acc = WORLD.owners[existing_id]
+                if check_password_hash(acc.password_hash, password):
+                    session["owner_id"] = acc.owner_id
+                    return redirect(url_for("index"))
+                error = "パスワードが一致しません。"
+            else:
+                acc = WORLD.create_owner(username=username, password=password)
+                session["owner_id"] = acc.owner_id
+                return redirect(url_for("index"))
+
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout", methods=["POST", "GET"])
+def logout_route():
+    session.pop("owner_id", None)
+    return redirect(url_for("login_route"))
+
+
+@app.route("/")
+def index():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    view_state = WORLD.build_owner_view(owner)
+    cur_week = WORLD.clock.total_weeks
+    _, next_month, next_week_in_month, next_week_total = WORLD.clock.next_week_info()
+
+    this_week_courses = create_default_week_courses(WORLD.clock.month, WORLD.clock.week_in_month)
+    next_week_courses = create_default_week_courses(next_month, next_week_in_month)
+
+    this_week_entries = WORLD.entries_by_week.get(cur_week, {})
+    next_week_entries = WORLD.entries_by_week.get(next_week_total, {})
+
+    jockey_rows = [
+        {
+            "id": j.id,
+            "name": j.name,
+            "is_npc": j.is_npc,
+            "nige_rank": value_to_rank(j.nige),
+            "nige_val": j.nige,
+            "senkou_rank": value_to_rank(j.senkou),
+            "senkou_val": j.senkou,
+            "sashi_rank": value_to_rank(j.sashi),
+            "sashi_val": j.sashi,
+            "oikomi_rank": value_to_rank(j.oikomi),
+            "oikomi_val": j.oikomi,
+            "skill_desc": j.skill_desc or ("自馬騎乗で4脚質が成長" if not j.is_npc else ""),
+        }
+        for j in view_state.available_jockeys()
+    ]
+
+    train_cooldown = owner.player_jockey.remaining_train_cooldown(WORLD.clock.total_weeks)
+    next_schedule_text = describe_next_schedule(WORLD.clock, WORLD.schedule)
+    partial_results = (
+        WORLD.schedule.partial_results
+        if WORLD.schedule.active_week_no == cur_week and WORLD.schedule.partial_results
+        else None
+    )
+
+    return render_template(
+        "index.html",
+        state=view_state,
+        cur_week=cur_week,
+        next_week_total=next_week_total,
+        next_week_label=WORLD.clock.next_week_label(),
+        this_week_courses=this_week_courses,
+        next_week_courses=next_week_courses,
+        this_week_entries=this_week_entries,
+        next_week_entries=next_week_entries,
+        styles=ALL_STYLES,
+        menus=list(EvenMonthMenu),
+        gene_ranks=list(GeneRank),
+        priority_modes=list(RidePriorityMode),
+        jockey_rows=jockey_rows,
+        stat_labels=JOCKEY_STAT_LABELS,
+        train_plans=JOCKEY_TRAIN_PLANS,
+        train_cooldown=train_cooldown,
+        next_schedule_text=next_schedule_text,
+        races_json=_build_races_payload(WORLD.last_week_summary, partial_results=partial_results),
+        horses_detail_json=_build_horses_detail_payload(WORLD.horses, WORLD.owners),
+    )
+
+
+@app.route("/set_ride_priority", methods=["POST"])
+def set_ride_priority_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    mode_val = request.form.get("ride_priority", "")
+    try:
+        owner.ride_priority = RidePriorityMode(mode_val)
+        owner.messages.append(f"騎乗順（競合時の優先ルール）を「{owner.ride_priority.value}順」に変更しました。")
+    except ValueError:
+        pass
+    return redirect(url_for("index"))
+
+
+@app.route("/register_race", methods=["POST"])
+def register_race():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    target_week = int(request.form.get("target_week", WORLD.clock.total_weeks))
+    allowed_weeks = {WORLD.clock.total_weeks, WORLD.clock.total_weeks + 1}
+    if target_week not in allowed_weeks:
+        owner.messages.append("登録できるのは今週と来週（2週間分）までです。")
+        return redirect(url_for("index"))
+
+    race_no = int(request.form["race_no"])
+    if target_week == WORLD.clock.total_weeks and WORLD.schedule.active_week_no == WORLD.clock.total_weeks:
+        if race_no <= WORLD.schedule.next_race_index:
+            owner.messages.append(f"今週の第{race_no}Rはすでに発走済みのため登録できません。")
+            return redirect(url_for("index"))
+
+    horse_id = request.form["horse_id"]
+    jockey_id = request.form["jockey_id"]
+    chosen_style = request.form["chosen_style"]
+
+    horse = WORLD.find_horse(horse_id)
+    jockey = WORLD.find_jockey(owner, jockey_id)
+    if horse and horse.owner_id == owner.owner_id and not horse.retired and jockey and chosen_style in ALL_STYLES:
+        warn = check_consecutive_week_warning(WORLD.entries_by_week, target_week, horse)
+        entry = RaceEntry(
+            horse=horse,
+            jockey=jockey,
+            chosen_style=chosen_style,
+        )
+        week_map = WORLD.entries_by_week.setdefault(target_week, {})
+        week_map.setdefault(race_no, []).append(entry)
+
+        week_tag = "今週" if target_week == WORLD.clock.total_weeks else "来週"
+        owner.messages.append(
+            f"[{week_tag}] 第{race_no}Rに {horse.name}（騎手:{jockey.name} / 作戦:{chosen_style}）を登録しました。"
+        )
+        if warn:
+            owner.messages.append(warn)
+    return redirect(url_for("index"))
+
+
+@app.route("/cancel_registration", methods=["POST"])
+def cancel_registration_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    target_week = int(request.form["target_week"])
+    race_no = int(request.form["race_no"])
+    idx = int(request.form["idx"])
+
+    week_map = WORLD.entries_by_week.get(target_week, {})
+    r_list = week_map.get(race_no, [])
+    if 0 <= idx < len(r_list):
+        target_entry = r_list[idx]
+        if target_entry.horse.owner_id != owner.owner_id:
+            owner.messages.append("他の馬主の登録馬は取り消せません。")
+            return redirect(url_for("index"))
+
+        removed = r_list.pop(idx)
+        if not r_list:
+            week_map.pop(race_no, None)
+        if not week_map:
+            WORLD.entries_by_week.pop(target_week, None)
+        week_tag = "今週" if target_week == WORLD.clock.total_weeks else "来週"
+        owner.messages.append(f"[{week_tag}] 第{race_no}Rの {removed.horse.name} の登録を取り消しました。")
+    return redirect(url_for("index"))
+
+
+@app.route("/advance_week", methods=["POST"])
+def advance_week():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    WORLD.advance_week_manually(owner)
+    return redirect(url_for("index"))
+
+
+@app.route("/train_jockey", methods=["POST"])
+def train_jockey_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    stat_key = request.form.get("stat_key", "senkou")
+    plan_key = request.form.get("plan_key", "normal")
+    plan = JOCKEY_TRAIN_PLANS.get(plan_key, JOCKEY_TRAIN_PLANS["normal"])
+    cost = int(plan["cost"])
+
+    if owner.funds < cost:
+        owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+        return redirect(url_for("index"))
+
+    ok, spent, msg = owner.player_jockey.train_stat(
+        stat_key=stat_key,
+        current_week=WORLD.clock.total_weeks,
+        plan_key=plan_key,
+    )
+    if ok:
+        owner.funds -= spent
+    owner.messages.append(msg)
+    return redirect(url_for("index"))
+
+
+@app.route("/skill_gacha", methods=["POST"])
+def skill_gacha_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    jockey_id = request.form.get("jockey_id", "")
+    gacha_mode = request.form.get("gacha_mode", "random")
+    jockey = WORLD.find_jockey(owner, jockey_id)
+
+    if not jockey:
+        owner.messages.append("対象の騎手が見つかりませんでした。")
+        return redirect(url_for("index"))
+
+    plus_only = gacha_mode == "plus"
+    cost = GACHA_PLUS_COST if plus_only else GACHA_RANDOM_COST
+
+    if owner.funds < cost:
+        owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+        return redirect(url_for("index"))
+
+    owner.funds -= cost
+    picked, msg = roll_skill_gacha(jockey, plus_only=plus_only)
+    if picked is None:
+        owner.funds += cost
+    owner.messages.append(msg)
+    return redirect(url_for("index"))
+
+
+@app.route("/set_menu/<horse_id>", methods=["POST"])
+def set_menu_route(horse_id: str):
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
+    menu_val = request.form.get("training_menu", "")
+    if horse and horse.owner_id == owner.owner_id:
+        horse.training_menu = EvenMonthMenu(menu_val)
+        owner.messages.append(f"{horse.name} の偶数月メニューを「{horse.training_menu.value}」に設定しました。")
+    return redirect(url_for("index"))
+
+
+@app.route("/retire_horse/<horse_id>", methods=["POST"])
+def retire_horse_route(horse_id: str):
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
+    if horse and horse.owner_id == owner.owner_id:
+        msg = retire_horse(horse, owner.broodmares, WORLD.stallions, force=False)
+        owner.messages.append(msg)
+    return redirect(url_for("index"))
+
+
+@app.route("/breed", methods=["POST"])
+def breed_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    bm_id = request.form["broodmare_id"]
+    st_id = request.form["stallion_id"]
+    foal_name = request.form.get("foal_name", "").strip() or f"仔馬_{uuid.uuid4().hex[:4]}"
+
+    dam = WORLD.find_broodmare(owner, bm_id)
+    sire = WORLD.find_stallion(st_id)
+    if dam and sire:
+        if owner.funds < sire.stud_fee:
+            owner.messages.append("種付け料の資金が不足しています。")
+            return redirect(url_for("index"))
+
+        owner.funds -= sire.stud_fee
+        foal = breed_foal(
+            dam=dam,
+            sire_id=sire.id,
+            sire_name=sire.name,
+            sire_bloodline=sire.bloodline,
+            sire_speed=sire.speed,
+            sire_sustain=sire.sustain,
+            sire_burst=sire.burst,
+            sire_distance_cat=sire.distance_cat,
+            sire_stakes_wins=sire.stakes_wins,
+            foal_name=foal_name,
+        )
+        new_horse = Horse(
+            id=f"h_{uuid.uuid4().hex[:8]}",
+            name=foal.name,
+            owner_id=owner.owner_id,
+            is_npc=False,
+            sex=foal.sex,
+            age=foal.age,
+            horse_class="新馬",
+            best_style=foal.best_style,
+            distance_apt=foal.distance_apt,
+            distance_min=foal.distance_min,
+            distance_max=foal.distance_max,
+            speed=foal.speed,
+            sustain=foal.sustain,
+            burst=foal.burst,
+            max_stamina_hp=foal.max_stamina_hp,
+            stamina_hp=foal.max_stamina_hp,
+            sire_name=foal.sire_name,
+            dam_name=foal.dam_name,
+            growth_type=foal.growth_type,
+            condition=Condition.NORMAL,
+        )
+        WORLD.horses.append(new_horse)
+        owner.messages.append(
+            f"新馬「{new_horse.name}」（{new_horse.sex}/{new_horse.age}歳/成長:{foal.growth_type.value}/"
+            f"距離:{foal.distance_min}〜{foal.distance_max}m/体力:{foal.max_stamina_hp}/"
+            f"遺伝:{foal.gene_rank.value}/適性:{new_horse.best_style}）が誕生！"
+        )
+
+    return redirect(url_for("index"))
+
+
+@app.route("/change_gene/<horse_id>", methods=["POST"])
+def change_gene_route(horse_id: str):
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
+    target_val = request.form.get("target_rank", "")
+    cost = 5_000_000
+    if horse and horse.owner_id == owner.owner_id:
+        try:
+            target_rank = GeneRank(target_val) if target_val else None
+            owner.funds, new_rank = change_gene_rank(owner.funds, cost=cost, target_rank=target_rank)
+            owner.messages.append(
+                f"{horse.name} の遺伝ランクを {new_rank.value} に変更しました（-{cost:,}円）。"
+            )
+        except ValueError as e:
+            owner.messages.append(str(e))
+    return redirect(url_for("index"))
+
+
+@app.route("/rename_horse/<horse_id>", methods=["POST"])
+def rename_horse_route(horse_id: str):
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    horse = WORLD.find_horse(horse_id)
+    if not horse:
+        owner.messages.append("対象の馬が見つかりませんでした。")
+        return redirect(url_for("index"))
+
+    allowed, reason = _can_rename_before_debut(horse, owner.owner_id)
+    if not allowed:
+        owner.messages.append(reason)
+        return redirect(url_for("index"))
+
+    new_name = request.form.get("new_name", "").strip()
+    if not new_name:
+        owner.messages.append("新しい馬名を入力してください。")
+        return redirect(url_for("index"))
+    if len(new_name) > 9:
+        owner.messages.append("馬名は9文字以内で入力してください。")
+        return redirect(url_for("index"))
+
+    old_name = horse.name
+    horse.name = new_name
+    owner.messages.append(f"デビュー前の馬名を変更しました：「{old_name}」→「{new_name}」")
+    return redirect(url_for("index"))
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
