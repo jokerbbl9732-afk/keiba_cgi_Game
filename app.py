@@ -220,7 +220,7 @@ class WorldState:
         if not events:
             return
 
-                earned_by_owner: Dict[int, int] = {}
+        earned_by_owner: Dict[int, int] = {}
         for ev in events:
             self.last_week_summary = ev.summary
             for horse_id, prize in ev.prize_by_horse_id.items():
