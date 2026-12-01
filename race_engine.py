@@ -202,7 +202,7 @@ def _pace_style_modifier(pace: str, style: str) -> float:
     if pace == "ハイペース":
         table = {
             "大逃げ": 0.86, "逃げ": 0.91, "逃先行": 0.96, "先行": 0.99,
-            "好位": 1.02, "中団": 1.04, "差し": 1.07, "まくり": 1.05, "直勝負": 1.06,
+            "好位": 1.02, "中団": 1.04, "差し": 1.07, "まくり": 1.05, "直勝負": 1.16,
         }
     elif pace == "スローペース":
         table = {
@@ -270,6 +270,7 @@ def _apply_class_result(horse: Horse, rank: int) -> Optional[str]:
     - Bクラス：1着でAクラス昇格
     """
     if horse.horse_class == "新馬":
+starts: int = 0
         if rank == 1:
             if horse.age <= 2:
                 horse.horse_class = "Aクラス"
@@ -301,9 +302,9 @@ def _build_npc_field(
     npc_pool: List[RaceEntry] = []
     base_rating_by_class = {
         "新馬": 64.0,
-        "未勝利": 66.0,
-        "Bクラス": 73.0,
-        "Aクラス": 81.0,
+        "未勝利": 62.0,
+        "Bクラス": 75.0,
+        "Aクラス": 85.0,
     }
     base_r = base_rating_by_class.get(course.race_class, 72.0)
 
@@ -338,6 +339,7 @@ def _build_npc_field(
 
 
 def simulate_race(
+horse.starts += 1
     course: RaceCourse,
     player_entries: List[RaceEntry],
     current_week: int,
