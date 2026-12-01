@@ -274,6 +274,24 @@
                   {% endfor %}
                 </select>
                 <button type="submit" class="btn-sub">遺伝変更(500万)</button>
+                <form action="{{ url_for('change_gene_route', horse_id=h.id) }}" method="post" style="display:inline;">
+                <select name="target_rank">
+                  <option value="">ランダム変更</option>
+                  {% for gr in gene_ranks %}
+                    <option value="{{ gr.value }}">{{ gr.value }}指定</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-sub">遺伝変更(500万)</button>
+              </form>
+
+              {% if h.wins == 0 and (h.starts is not defined or h.starts == 0) %}
+                <form action="{{ url_for('rename_horse_route', horse_id=h.id) }}" method="post" style="display:flex; gap:4px; margin-top:6px;">
+                  <input type="text" name="new_name" maxlength="9" placeholder="馬名変更(無料・9字迄)" required style="width:130px;">
+                  <button type="submit">変更</button>
+                </form>
+              {% endif %}
+            </td>
+
               </form>
             </td>
           </tr>
