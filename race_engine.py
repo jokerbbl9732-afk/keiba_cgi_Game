@@ -355,7 +355,6 @@ def simulate_race(
     entries: List[RaceEntry] = list(player_entries[:field_size])
     if len(entries) < field_size:
         entries.extend(_build_npc_field(course, field_size - len(entries), npc_jockeys))
-　　　
     random.shuffle(entries)
     pace = determine_pace([e.chosen_style for e in entries])
     base_cost = get_base_stamina_cost(course.race_class, course.is_stakes)
