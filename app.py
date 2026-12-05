@@ -426,6 +426,103 @@ def login_route():
 def logout_route():
     session.pop("owner_id", None)
     return redirect(url_for("login_route"))
+@app.route("/jockeys/create", methods=["POST"])
+def create_jockey_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    jockey_name = (request.form.get("jockey_name") or "").strip()[:12]
+    specialty = (request.form.get("specialty") or "senkou").strip()
+    view_state = WORLD.build_owner_view(owner)
+
+    def add_msg(text):
+        if hasattr(owner, "messages"):
+            owner.messages.append(text)
+        elif hasattr(WORLD, "messages"):
+            WORLD.messages.append(text)
+        elif hasattr(view_state, "messages"):
+            view_state.messages.append(text)
+
+    if not jockey_name:
+        add_msg("騎手名を入力してください。")
+        return redirect(url_for("index"))
+
+    # 得意脚質をB帯（72）、残り3脚質をC〜D帯（48〜58）に設定
+    stat_map = {
+        "nige": 50,
+        "senkou": 56,
+        "sashi": 50,
+        "oikomi": 48,
+    }
+    if specialty in stat_map:
+        stat_map[specialty] = 72
+
+    avail = list(view_state.available_jockeys())
+    sample = avail[0] if avail else None
+    new_id = f"player_jockey_{len(avail) + 1}"
+
+    label_map = {
+        "nige": "逃げ得意（B・他C〜D）",
+        "senkou": "先行得意（B・他C〜D）",
+        "sashi": "差し得意（B・他C〜D）",
+        "oikomi": "追込得意（B・他C〜D）",
+    }
+    skill_text = label_map.get(specialty, "プレイヤー騎手（B・他C〜D）")
+
+    if sample is not None and not isinstance(sample, dict):
+        cls = type(sample)
+        try:
+            new_jockey = cls(
+                id=new_id,
+                name=jockey_name,
+                is_npc=False,
+                nige=stat_map["nige"],
+                senkou=stat_map["senkou"],
+                sashi=stat_map["sashi"],
+                oikomi=stat_map["oikomi"],
+                skill_desc=skill_text,
+            )
+        except TypeError:
+            new_jockey = cls(jockey_name)
+            setattr(new_jockey, "id", new_id)
+            setattr(new_jockey, "name", jockey_name)
+            setattr(new_jockey, "is_npc", False)
+            setattr(new_jockey, "nige", stat_map["nige"])
+            setattr(new_jockey, "senkou", stat_map["senkou"])
+            setattr(new_jockey, "sashi", stat_map["sashi"])
+            setattr(new_jockey, "oikomi", stat_map["oikomi"])
+            setattr(new_jockey, "skill_desc", skill_text)
+    else:
+        new_jockey = {
+            "id": new_id,
+            "name": jockey_name,
+            "is_npc": False,
+            "nige": stat_map["nige"],
+            "senkou": stat_map["senkou"],
+            "sashi": stat_map["sashi"],
+            "oikomi": stat_map["oikomi"],
+            "skill_desc": skill_text,
+        }
+
+    # 騎手リストの格納先へ追加
+    added = False
+    for container in (
+        getattr(WORLD, "jockeys", None),
+        getattr(WORLD, "custom_jockeys", None),
+        getattr(owner, "jockeys", None),
+    ):
+        if isinstance(container, list):
+            container.append(new_jockey)
+            added = True
+            break
+
+    if not added and isinstance(view_state.available_jockeys(), list):
+        view_state.available_jockeys().append(new_jockey)
+
+    add_msg(f"新規騎手「{jockey_name}」を登録しました（{skill_text}）。")
+    return redirect(url_for("index"))
 
 @app.route("/jockeys/rename", methods=["POST"])
 def rename_jockey_route():
