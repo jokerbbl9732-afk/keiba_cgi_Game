@@ -589,8 +589,7 @@ def create_jockey_route():
     add_msg(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
     return redirect(url_for("index"))
 
-    
-@app.route("/jockeys/rename", methods=["POST"])
+    @app.route("/jockeys/rename", methods=["POST"])
 def rename_jockey_route():
     WORLD.sync_time()
     owner = current_owner()
@@ -601,16 +600,8 @@ def rename_jockey_route():
     new_name = (request.form.get("new_name") or "").strip()[:12]
     view_state = WORLD.build_owner_view(owner)
 
-def add_msg(text):
-        if hasattr(owner, "messages"):
-            owner.messages.append(text)
-        elif hasattr(WORLD, "messages"):
-            WORLD.messages.append(text)
-        elif hasattr(view_state, "messages"):
-            view_state.messages.append(text)
-
     if not new_name:
-        add_msg("新しい騎手名を入力してください。")
+        owner.messages.append("新しい騎手名を入力してください。")
         return redirect(url_for("index"))
 
     target = None
@@ -621,12 +612,12 @@ def add_msg(text):
             break
 
     if target is None:
-        add_msg("対象の騎手が見つかりませんでした。")
+        owner.messages.append("対象の騎手が見つかりませんでした。")
         return redirect(url_for("index"))
 
     is_npc = target.get("is_npc", False) if isinstance(target, dict) else getattr(target, "is_npc", False)
     if is_npc:
-        add_msg("NPC騎手の名前は変更できません。プレイヤー騎手を選択してください。")
+        owner.messages.append("NPC騎手の名前は変更できません。プレイヤー騎手を選択してください。")
         return redirect(url_for("index"))
 
     if isinstance(target, dict):
@@ -636,7 +627,7 @@ def add_msg(text):
         old_name = getattr(target, "name", "")
         target.name = new_name
 
-    add_msg(f"騎手名を「{old_name}」から「{new_name}」に変更しました。")
+    owner.messages.append(f"騎手名を「{old_name}」から「{new_name}」に変更しました。")
     return redirect(url_for("index"))
 
 @app.route("/")
