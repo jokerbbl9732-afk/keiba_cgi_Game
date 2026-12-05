@@ -488,7 +488,7 @@ def create_jockey_route():
     )
 
     owner.custom_jockey = new_jockey
-           setattr(owner, "custom_jockey_created", True)
+    setattr(owner, "custom_jockey_created", True)
     owner.messages.append(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
     return redirect(url_for("index"))
 
