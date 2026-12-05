@@ -424,7 +424,10 @@ def login_route():
 
 import copy
 from types import SimpleNamespace
-
+@app.route("/logout")
+def logout_route():
+    session.pop("owner_id", None)
+    return redirect(url_for("login_route"))
 
 @app.route("/jockeys/create", methods=["POST"])
 def create_jockey_route():
@@ -529,23 +532,7 @@ def create_jockey_route():
     add_msg(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
     return redirect(url_for("index"))
 
-    added = False
-    for container in (
-        getattr(WORLD, "jockeys", None),
-        getattr(WORLD, "custom_jockeys", None),
-        getattr(owner, "jockeys", None),
-    ):
-        if isinstance(container, list):
-            container.append(new_jockey)
-            added = True
-            break
-
-    if not added and isinstance(view_state.available_jockeys(), list):
-        view_state.available_jockeys().append(new_jockey)
-
-    add_msg(f"新規騎手「{jockey_name}」を登録しました（{skill_text}）。")
-    return redirect(url_for("index"))
-
+    
 @app.route("/jockeys/rename", methods=["POST"])
 def rename_jockey_route():
     WORLD.sync_time()
