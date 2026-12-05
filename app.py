@@ -195,7 +195,7 @@ class WorldState:
     def find_horse(self, horse_id: str) -> Optional[Horse]:
         return next((h for h in self.horses if h.id == horse_id), None)
 
-        def find_jockey(self, owner: OwnerAccount, jockey_id: str) -> Optional[Jockey]:
+    def find_jockey(self, owner: OwnerAccount, jockey_id: str) -> Optional[Jockey]:
         pool = [owner.player_jockey]
         if owner.custom_jockey is not None:
             pool.append(owner.custom_jockey)
