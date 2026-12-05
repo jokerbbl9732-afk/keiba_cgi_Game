@@ -589,8 +589,7 @@ def create_jockey_route():
     add_msg(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
     return redirect(url_for("index"))
 
-    @app.route("/jockeys/rename", methods=["POST"])
-    
+@app.route("/jockeys/rename", methods=["POST"])
 def rename_jockey_route():
     WORLD.sync_time()
     owner = current_owner()
