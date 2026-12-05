@@ -97,7 +97,7 @@ class OwnerViewState:
         ]
 
     def available_jockeys(self) -> List[Jockey]:
-        jockeys = [self.player_jockey]
+        jockeys: List[Jockey] = []
         if self.custom_jockey is not None:
             jockeys.append(self.custom_jockey)
         return jockeys + self.npc_jockeys
@@ -198,11 +198,12 @@ class WorldState:
         return next((h for h in self.horses if h.id == horse_id), None)
 
     def find_jockey(self, owner: OwnerAccount, jockey_id: str) -> Optional[Jockey]:
-        pool = [owner.player_jockey]
+        pool: List[Jockey] = []
         if owner.custom_jockey is not None:
             pool.append(owner.custom_jockey)
         pool.extend(self.npc_jockeys)
         return next((j for j in pool if j.id == jockey_id), None)
+
 
 
     def find_broodmare(self, owner: OwnerAccount, bm_id: str) -> Optional[Broodmare]:
