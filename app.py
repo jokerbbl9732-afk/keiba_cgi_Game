@@ -422,6 +422,10 @@ def login_route():
     return render_template("login.html", error=error)
 
 
+import copy
+from types import SimpleNamespace
+
+
 @app.route("/jockeys/create", methods=["POST"])
 def create_jockey_route():
     WORLD.sync_time()
@@ -442,8 +446,7 @@ def create_jockey_route():
             view_state.messages.append(text)
 
     # すでに自分で作成した1人目の騎手がいる場合は追加させない
-    already_created = bool(getattr(owner, "custom_jockey_created", False))
-    if already_created:
+    if bool(getattr(owner, "custom_jockey_created", False)):
         add_msg("自分で作成できる騎手は1人までです。名前を変える場合は「騎手名変更」を使ってください。")
         return redirect(url_for("index"))
 
@@ -463,7 +466,8 @@ def create_jockey_route():
 
     avail = list(view_state.available_jockeys())
     sample = avail[0] if avail else None
-    new_id = f"custom_jockey_{getattr(owner, 'id', 'owner')}_1"
+    owner_key = getattr(owner, "owner_id", None) or getattr(owner, "id", "owner")
+    new_id = f"custom_jockey_{owner_key}_1"
 
     label_map = {
         "nige": "逃げ得意（B・他C〜D）",
@@ -473,46 +477,45 @@ def create_jockey_route():
     }
     skill_text = label_map.get(specialty, "カスタム騎手（B・他C〜D）")
 
+    attrs = {
+        "id": new_id,
+        "name": jockey_name,
+        "is_npc": False,
+        "nige": stat_map["nige"],
+        "senkou": stat_map["senkou"],
+        "sashi": stat_map["sashi"],
+        "oikomi": stat_map["oikomi"],
+        "skill_desc": skill_text,
+    }
+
     if sample is not None and not isinstance(sample, dict):
         cls = type(sample)
+        new_jockey = None
         try:
-            new_jockey = cls(
-                id=new_id,
-                name=jockey_name,
-                is_npc=False,
-                nige=stat_map["nige"],
-                senkou=stat_map["senkou"],
-                sashi=stat_map["sashi"],
-                oikomi=stat_map["oikomi"],
-                skill_desc=skill_text,
-            )
-        except TypeError:
-            new_jockey = cls(jockey_name)
-            setattr(new_jockey, "id", new_id)
-            setattr(new_jockey, "name", jockey_name)
-            setattr(new_jockey, "is_npc", False)
-            setattr(new_jockey, "nige", stat_map["nige"])
-            setattr(new_jockey, "senkou", stat_map["senkou"])
-            setattr(new_jockey, "sashi", stat_map["sashi"])
-            setattr(new_jockey, "oikomi", stat_map["oikomi"])
-            setattr(new_jockey, "skill_desc", skill_text)
-    else:
-        new_jockey = {
-            "id": new_id,
-            "name": jockey_name,
-            "is_npc": False,
-            "nige": stat_map["nige"],
-            "senkou": stat_map["senkou"],
-            "sashi": stat_map["sashi"],
-            "oikomi": stat_map["oikomi"],
-            "skill_desc": skill_text,
-        }
+            new_jockey = cls(**attrs)
+        except Exception:
+            try:
+                new_jockey = cls()
+            except Exception:
+                try:
+                    new_jockey = copy.copy(sample)
+                except Exception:
+                    new_jockey = SimpleNamespace()
 
+        for k, v in attrs.items():
+            try:
+                setattr(new_jockey, k, v)
+            except Exception:
+                pass
+    else:
+        new_jockey = dict(attrs)
+
+    # 騎手リストの格納先へ追加
     added = False
     for container in (
-        getattr(WORLD, "jockeys", None),
-        getattr(WORLD, "custom_jockeys", None),
         getattr(owner, "jockeys", None),
+        getattr(WORLD, "custom_jockeys", None),
+        getattr(WORLD, "jockeys", None),
     ):
         if isinstance(container, list):
             container.append(new_jockey)
@@ -526,7 +529,6 @@ def create_jockey_route():
     add_msg(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
     return redirect(url_for("index"))
 
-    # 騎手リストの格納先へ追加
     added = False
     for container in (
         getattr(WORLD, "jockeys", None),
