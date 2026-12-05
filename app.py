@@ -163,8 +163,8 @@ class WorldState:
             distance_min=1400,
             distance_max=2000,
             speed=94.0,
-            sustain=70.0,
-            burst=68.0,
+            sustain=78.0,
+            burst=78.0,
             max_stamina_hp=105.0,
             stamina_hp=105.0,
             sire_name="ファーストシアー",
@@ -209,7 +209,7 @@ class WorldState:
     def find_stallion(self, st_id: str) -> Optional[Stallion]:
         return next((s for s in self.stallions if s.id == st_id), None)
 
-        def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
+    def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
         return OwnerViewState(
             owner_id=owner.owner_id,
             owner_name=owner.username,
