@@ -609,7 +609,7 @@ def add_msg(text):
         elif hasattr(view_state, "messages"):
             view_state.messages.append(text)
 
-        if not new_name:
+    if not new_name:
         add_msg("新しい騎手名を入力してください。")
         return redirect(url_for("index"))
 
