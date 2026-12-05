@@ -56,6 +56,7 @@ class OwnerAccount:
     password_hash: str
     funds: int
     player_jockey: Jockey
+    custom_jockey: Optional[Jockey] = None
     broodmares: List[Broodmare] = field(default_factory=list)
     messages: List[str] = field(default_factory=list)
     ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME
@@ -93,8 +94,12 @@ class OwnerViewState:
             if not h.is_npc and h.retired and h.owner_id == self.owner_id
         ]
 
-    def available_jockeys(self) -> List[Jockey]:
-        return [self.player_jockey] + self.npc_jockeys
+       def available_jockeys(self) -> List[Jockey]:
+        jockeys = [self.player_jockey]
+        if self.custom_jockey is not None:
+            jockeys.append(self.custom_jockey)
+        return jockeys + self.npc_jockeys
+
 
 
 class WorldState:
@@ -190,9 +195,13 @@ class WorldState:
     def find_horse(self, horse_id: str) -> Optional[Horse]:
         return next((h for h in self.horses if h.id == horse_id), None)
 
-    def find_jockey(self, owner: OwnerAccount, jockey_id: str) -> Optional[Jockey]:
-        pool = [owner.player_jockey] + self.npc_jockeys
+        def find_jockey(self, owner: OwnerAccount, jockey_id: str) -> Optional[Jockey]:
+        pool = [owner.player_jockey]
+        if owner.custom_jockey is not None:
+            pool.append(owner.custom_jockey)
+        pool.extend(self.npc_jockeys)
         return next((j for j in pool if j.id == jockey_id), None)
+
 
     def find_broodmare(self, owner: OwnerAccount, bm_id: str) -> Optional[Broodmare]:
         return next((b for b in owner.broodmares if b.id == bm_id), None)
@@ -200,7 +209,7 @@ class WorldState:
     def find_stallion(self, st_id: str) -> Optional[Stallion]:
         return next((s for s in self.stallions if s.id == st_id), None)
 
-    def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
+        def build_owner_view(self, owner: OwnerAccount) -> OwnerViewState:
         return OwnerViewState(
             owner_id=owner.owner_id,
             owner_name=owner.username,
@@ -209,6 +218,7 @@ class WorldState:
             broodmares=owner.broodmares,
             stallions=self.stallions,
             player_jockey=owner.player_jockey,
+            custom_jockey=owner.custom_jockey,
             npc_jockeys=self.npc_jockeys,
             ride_priority=owner.ride_priority,
             messages=owner.messages,
