@@ -493,6 +493,24 @@
       <button type="submit">ガチャを引く</button>
     </form>
   </div>
+  <h2>騎手名変更</h2>
+  <div class="panel">
+    <form action="{{ url_for('rename_jockey_route') }}" method="post" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+      <label>対象騎手:
+        <select name="jockey_id">
+          {% for j in jockey_rows %}
+            <option value="{{ j.id }}">{{ j.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>新しい名前:
+        <input type="text" name="new_name" maxlength="12" placeholder="新しい騎手名（12文字まで）" required />
+      </label>
+
+      <button type="submit">名前を変更</button>
+    </form>
+  </div>
 
   <h2>騎手一覧（4脚質ランク・固有スキル）</h2>
   <div class="panel">
