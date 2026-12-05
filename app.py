@@ -61,7 +61,6 @@ class OwnerAccount:
     messages: List[str] = field(default_factory=list)
     ride_priority: RidePriorityMode = RidePriorityMode.FIRST_COME
 
-
 @dataclass
 class OwnerViewState:
     """テンプレート互換のための馬主視点ビュー"""
@@ -77,6 +76,9 @@ class OwnerViewState:
     messages: List[str]
     horses: List[Horse]
     last_week_summary: Optional[WeekSummary] = None
+    custom_jockey: Optional[Jockey] = None
+
+
 
     @property
     def _all_horses(self) -> List[Horse]:
