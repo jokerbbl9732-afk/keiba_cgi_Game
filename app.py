@@ -94,7 +94,7 @@ class OwnerViewState:
             if not h.is_npc and h.retired and h.owner_id == self.owner_id
         ]
 
-       def available_jockeys(self) -> List[Jockey]:
+    def available_jockeys(self) -> List[Jockey]:
         jockeys = [self.player_jockey]
         if self.custom_jockey is not None:
             jockeys.append(self.custom_jockey)
@@ -488,7 +488,7 @@ def create_jockey_route():
     )
 
     owner.custom_jockey = new_jockey
-    setattr(owner, "custom_jockey_created", True)
+           setattr(owner, "custom_jockey_created", True)
     owner.messages.append(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
     return redirect(url_for("index"))
 
@@ -601,7 +601,7 @@ def rename_jockey_route():
     new_name = (request.form.get("new_name") or "").strip()[:12]
     view_state = WORLD.build_owner_view(owner)
 
-    def add_msg(text):
+def add_msg(text):
         if hasattr(owner, "messages"):
             owner.messages.append(text)
         elif hasattr(WORLD, "messages"):
