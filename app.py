@@ -427,6 +427,41 @@ def logout_route():
     session.pop("owner_id", None)
     return redirect(url_for("login_route"))
 
+@app.route("/jockeys/rename", methods=["POST"])
+def rename_jockey_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    jockey_id = (request.form.get("jockey_id") or "").strip()
+    new_name = (request.form.get("new_name") or "").strip()[:12]
+    view_state = WORLD.build_owner_view(owner)
+
+    if not new_name:
+        view_state.state.messages.append("新しい騎手名を入力してください。")
+        return redirect(url_for("index"))
+
+    target = None
+    for j in view_state.available_jockeys():
+        jid = j["id"] if isinstance(j, dict) else getattr(j, "id", None)
+        if str(jid) == jockey_id:
+            target = j
+            break
+
+    if target is None:
+        view_state.state.messages.append("対象の騎手が見つかりませんでした。")
+        return redirect(url_for("index"))
+
+    if isinstance(target, dict):
+        old_name = target.get("name", "")
+        target["name"] = new_name
+    else:
+        old_name = getattr(target, "name", "")
+        target.name = new_name
+
+    view_state.state.messages.append(f"騎手名を「{old_name}」から「{new_name}」に変更しました。")
+    return redirect(url_for("index"))
 
 @app.route("/")
 def index():
