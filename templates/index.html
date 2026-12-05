@@ -493,6 +493,26 @@
       <button type="submit">ガチャを引く</button>
     </form>
   </div>
+    <h2>新規騎手登録</h2>
+  <div class="panel">
+    <form action="{{ url_for('create_jockey_route') }}" method="post" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+      <label>騎手名:
+        <input type="text" name="jockey_name" maxlength="12" placeholder="騎手名（12文字まで）" required />
+      </label>
+
+      <label>得意脚質:
+        <select name="specialty">
+          <option value="nige">逃げ（得意B・他C〜D）</option>
+          <option value="senkou" selected>先行（得意B・他C〜D）</option>
+          <option value="sashi">差し（得意B・他C〜D）</option>
+          <option value="oikomi">追込（得意B・他C〜D）</option>
+        </select>
+      </label>
+
+      <button type="submit">騎手を登録</button>
+    </form>
+  </div>
+
   <h2>騎手名変更</h2>
   <div class="panel">
     <form action="{{ url_for('rename_jockey_route') }}" method="post" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
