@@ -590,6 +590,7 @@ def create_jockey_route():
     return redirect(url_for("index"))
 
     @app.route("/jockeys/rename", methods=["POST"])
+    
 def rename_jockey_route():
     WORLD.sync_time()
     owner = current_owner()
