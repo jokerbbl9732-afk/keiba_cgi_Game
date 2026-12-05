@@ -422,10 +422,6 @@ def login_route():
     return render_template("login.html", error=error)
 
 
-@app.route("/logout", methods=["POST", "GET"])
-def logout_route():
-    session.pop("owner_id", None)
-    return redirect(url_for("login_route"))
 @app.route("/jockeys/create", methods=["POST"])
 def create_jockey_route():
     WORLD.sync_time()
@@ -445,6 +441,12 @@ def create_jockey_route():
         elif hasattr(view_state, "messages"):
             view_state.messages.append(text)
 
+    # すでに自分で作成した1人目の騎手がいる場合は追加させない
+    already_created = bool(getattr(owner, "custom_jockey_created", False))
+    if already_created:
+        add_msg("自分で作成できる騎手は1人までです。名前を変える場合は「騎手名変更」を使ってください。")
+        return redirect(url_for("index"))
+
     if not jockey_name:
         add_msg("騎手名を入力してください。")
         return redirect(url_for("index"))
@@ -461,7 +463,7 @@ def create_jockey_route():
 
     avail = list(view_state.available_jockeys())
     sample = avail[0] if avail else None
-    new_id = f"player_jockey_{len(avail) + 1}"
+    new_id = f"custom_jockey_{getattr(owner, 'id', 'owner')}_1"
 
     label_map = {
         "nige": "逃げ得意（B・他C〜D）",
@@ -469,7 +471,7 @@ def create_jockey_route():
         "sashi": "差し得意（B・他C〜D）",
         "oikomi": "追込得意（B・他C〜D）",
     }
-    skill_text = label_map.get(specialty, "プレイヤー騎手（B・他C〜D）")
+    skill_text = label_map.get(specialty, "カスタム騎手（B・他C〜D）")
 
     if sample is not None and not isinstance(sample, dict):
         cls = type(sample)
@@ -505,6 +507,24 @@ def create_jockey_route():
             "oikomi": stat_map["oikomi"],
             "skill_desc": skill_text,
         }
+
+    added = False
+    for container in (
+        getattr(WORLD, "jockeys", None),
+        getattr(WORLD, "custom_jockeys", None),
+        getattr(owner, "jockeys", None),
+    ):
+        if isinstance(container, list):
+            container.append(new_jockey)
+            added = True
+            break
+
+    if not added and isinstance(view_state.available_jockeys(), list):
+        view_state.available_jockeys().append(new_jockey)
+
+    setattr(owner, "custom_jockey_created", True)
+    add_msg(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
+    return redirect(url_for("index"))
 
     # 騎手リストの格納先へ追加
     added = False
