@@ -514,11 +514,19 @@
   </div>
 
   <h2>騎手名変更</h2>
-  <div class="panel">
+<div class="panel">
+  {% set player_jockeys = [] %}
+  {% for j in jockey_rows %}
+    {% if not j.is_npc %}
+      {% set _ = player_jockeys.append(j) %}
+    {% endif %}
+  {% endfor %}
+
+  {% if player_jockeys %}
     <form action="{{ url_for('rename_jockey_route') }}" method="post" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
       <label>対象騎手:
         <select name="jockey_id">
-          {% for j in jockey_rows %}
+          {% for j in player_jockeys %}
             <option value="{{ j.id }}">{{ j.name }}</option>
           {% endfor %}
         </select>
@@ -530,7 +538,13 @@
 
       <button type="submit">名前を変更</button>
     </form>
-  </div>
+  {% else %}
+    <div>変更できるプレイヤー騎手がいません。先に新規騎手を登録してください。</div>
+  {% endif %}
+</div>
+
+
+      
 
   <h2>騎手一覧（4脚質ランク・固有スキル）</h2>
   <div class="panel">
