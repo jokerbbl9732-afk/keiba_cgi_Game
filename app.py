@@ -448,6 +448,53 @@ def create_jockey_route():
 
     jockey_name = (request.form.get("jockey_name") or "").strip()[:12]
     specialty = (request.form.get("specialty") or "senkou").strip()
+
+    if owner.custom_jockey is not None or bool(getattr(owner, "custom_jockey_created", False)):
+        owner.messages.append("自分で作成できる騎手は1人までです。名前を変える場合は「騎手名変更」を使ってください。")
+        return redirect(url_for("index"))
+
+    if not jockey_name:
+        owner.messages.append("騎手名を入力してください。")
+        return redirect(url_for("index"))
+
+    # 得意脚質をB帯（72.0）、残り3脚質をC〜D帯（48.0〜56.0）に設定
+    stat_map = {
+        "nige": 50.0,
+        "senkou": 56.0,
+        "sashi": 50.0,
+        "oikomi": 48.0,
+    }
+    if specialty in stat_map:
+        stat_map[specialty] = 72.0
+
+    label_map = {
+        "nige": "逃げ得意（B・他C〜D）",
+        "senkou": "先行得意（B・他C〜D）",
+        "sashi": "差し得意（B・他C〜D）",
+        "oikomi": "追込得意（B・他C〜D）",
+    }
+    skill_text = label_map.get(specialty, "カスタム騎手（B・他C〜D）")
+
+    new_jockey = Jockey(
+        id=f"custom_jockey_{owner.owner_id}_1",
+        name=jockey_name,
+        is_npc=False,
+        owner_id=owner.owner_id,
+        nige=stat_map["nige"],
+        senkou=stat_map["senkou"],
+        sashi=stat_map["sashi"],
+        oikomi=stat_map["oikomi"],
+        skill_desc=skill_text,
+    )
+
+    owner.custom_jockey = new_jockey
+    setattr(owner, "custom_jockey_created", True)
+    owner.messages.append(f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}）。")
+    return redirect(url_for("index"))
+
+
+    jockey_name = (request.form.get("jockey_name") or "").strip()[:12]
+    specialty = (request.form.get("specialty") or "senkou").strip()
     view_state = WORLD.build_owner_view(owner)
 
     def add_msg(text):
