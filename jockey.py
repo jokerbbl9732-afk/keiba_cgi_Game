@@ -376,9 +376,11 @@ def evaluate_jockey_for_race(
         eff.score_mult *= 1.06
         eff.triggered_skills.append(f"内枠({gate_no}枠)で能力アップ")
 
-    if "odds_15_boost" in skills and odds >= 15.0:
+        eval_odds = final_odds if final_odds is not None else odds
+    if "odds_15_boost" in skills and eval_odds >= 15.0:
         eff.score_mult *= 1.08
-        eff.triggered_skills.append(f"オッズ{odds:.1f}倍(15倍以上)で能力アップ")
+        eff.triggered_skills.append(f"オッズ{eval_odds:.1f}倍(15倍以上)で能力アップ")
+
 
     if "true_nige_boost" in skills:
         if horse_best_style in ("大逃げ", "逃げ") and horse_style in ("大逃げ", "逃げ"):
