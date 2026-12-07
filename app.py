@@ -112,7 +112,7 @@ class WorldState:
         self.stallions: List[Stallion] = [
             Stallion(
                 id="sire_base_1",
-                name="ベース種牡馬キング",
+                name="キングスピカ",
                 owner_id=0,
                 stakes_wins=2,
                 speed=98.0,
