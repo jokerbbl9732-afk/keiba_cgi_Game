@@ -359,8 +359,8 @@ def simulate_race(
     pace = determine_pace([e.chosen_style for e in entries])
     base_cost = get_base_stamina_cost(course.race_class, course.is_stakes)
 
-    scored: List[Tuple[float, int, RaceEntry, RaceEffect, List[str]]] = []
-    raw_powers: List[float] = []
+    prepared: List[Tuple[int, RaceEntry, RaceEffect, List[str], float]] = []
+    base_powers: List[float] = []
 
     for gate_idx, ent in enumerate(entries, start=1):
         h = ent.horse
@@ -375,17 +375,20 @@ def simulate_race(
             ren_tou_mult = 1.5 + (h.consecutive_races - 2) * 0.5
             events.append(f"連闘({h.consecutive_races}週連続)")
 
-        approx_odds = round(max(1.5, random.uniform(2.0, 28.0)), 1)
         eff: RaceEffect = evaluate_jockey_for_race(
             jockey=j,
             horse_style=ent.chosen_style,
             horse_best_style=h.best_style,
             horse_condition=h.condition,
-            odds=approx_odds,
+            odds=0.0,
             gate_no=gate_idx,
             is_stakes=course.is_stakes,
             weekly_rides=jockey_weekly_rides.get(j.id, 1),
         )
+        # 仮オッズ判定分の文言が先に入っている場合は、後で最終オッズ基準に差し替える
+        eff.triggered_skills = [
+            s for s in eff.triggered_skills if "(15倍以上)で能力アップ" not in s
+        ]
 
         stamina_cost = round(base_cost * ren_tou_mult * eff.stamina_mult, 1)
         if not h.is_npc:
@@ -422,8 +425,26 @@ def simulate_race(
         if eff.force_poor_run:
             power *= 0.72
 
-        raw_powers.append(max(10.0, power))
-        final_score = power * random.uniform(0.93, 1.07)
+        clamped_power = max(10.0, power)
+        base_powers.append(clamped_power)
+        prepared.append((gate_idx, ent, eff, events, clamped_power))
+
+    total_base_p = sum(base_powers) or 1.0
+    raw_powers: List[float] = []
+    scored: List[Tuple[float, int, RaceEntry, RaceEffect, List[str]]] = []
+
+    for idx, (gate_idx, ent, eff, events, clamped_power) in enumerate(prepared):
+        win_prob = max(0.03, min(0.65, base_powers[idx] / total_base_p))
+        final_odds = round(max(1.2, 0.82 / win_prob), 1)
+
+        skills = getattr(ent.jockey, "skills", None) or []
+        final_power = clamped_power
+        if "odds_15_boost" in skills and final_odds >= 15.0:
+            final_power = max(10.0, clamped_power * 1.08)
+            eff.triggered_skills.append(f"オッズ{final_odds:.1f}倍(15倍以上)で能力アップ")
+
+        raw_powers.append(final_power)
+        final_score = final_power * random.uniform(0.93, 1.07)
         scored.append((final_score, gate_idx, ent, eff, events))
 
     scored.sort(key=lambda item: item[0], reverse=True)
