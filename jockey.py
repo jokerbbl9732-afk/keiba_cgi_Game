@@ -94,7 +94,7 @@ class SkillSpec:
 SKILL_CATALOG: Dict[str, SkillSpec] = {
     "stakes_boost": SkillSpec(
         code="stakes_boost",
-        name="重賞巧者",
+        name="重賞ハンター",
         desc="重賞レースに騎乗すると能力アップ",
         is_plus=True,
     ),
@@ -106,7 +106,7 @@ SKILL_CATALOG: Dict[str, SkillSpec] = {
     ),
     "inner_gate_boost": SkillSpec(
         code="inner_gate_boost",
-        name="内枠職人",
+        name="インの魔術師",
         desc="内枠（1〜4枠）のレースで能力アップ",
         is_plus=True,
     ),
@@ -118,19 +118,19 @@ SKILL_CATALOG: Dict[str, SkillSpec] = {
     ),
     "true_nige_boost": SkillSpec(
         code="true_nige_boost",
-        name="逃げ適性マイスター",
+        name="天才的ペースメイク",
         desc="大逃げ・逃げが得意脚質の馬で逃げ系を選択すると能力アップ",
         is_plus=True,
     ),
     "stamina_175_cond_up": SkillSpec(
         code="stamina_175_cond_up",
-        name="強気勝負",
+        name="兵庫の王",
         desc="消費体力1.75倍になるが、調子を一段階上げて出走",
         is_plus=False,
     ),
     "good_or_poor_zero_stam": SkillSpec(
         code="good_or_poor_zero_stam",
-        name="見極め・変動型",
+        name="馬は頑張ってるよ",
         desc="好調以下なら凡走するが、消費体力0＆調子は通常通り変動",
         is_plus=False,
     ),
@@ -376,10 +376,10 @@ def evaluate_jockey_for_race(
         eff.score_mult *= 1.06
         eff.triggered_skills.append(f"内枠({gate_no}枠)で能力アップ")
 
-        eval_odds = final_odds if final_odds is not None else odds
-    if "odds_15_boost" in skills and eval_odds >= 15.0:
+        
+    if "odds_15_boost" in skills and odds >= 15.0:
         eff.score_mult *= 1.08
-        eff.triggered_skills.append(f"オッズ{eval_odds:.1f}倍(15倍以上)で能力アップ")
+        eff.triggered_skills.append(f"オッズ{odds:.1f}倍(15倍以上)で能力アップ")
 
 
     if "true_nige_boost" in skills:
