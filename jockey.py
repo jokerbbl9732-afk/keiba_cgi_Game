@@ -252,6 +252,44 @@ def refresh_jockey_skill_desc(jockey: Jockey) -> None:
         else:
             parts.append(code)
     jockey.skill_desc = " / ".join(parts)
+def _ensure_npc_skill_catalog() -> None:
+    extra_specs = {
+        "stamina_175_cond_up": ("体力消費1.75倍・調子+1段階", "体力消費1.75倍で調子一段階上昇", True),
+        "inner_gate_boost": ("内枠好走", "内枠(1〜4枠)で能力アップ", True),
+        "stakes_boost": ("重賞巧者", "重賞で能力アップ", True),
+        "weekly_rides_boost": ("連闘・多鞍手腕", "その週の騎乗が多いほど能力アップ", True),
+        "pop_top3_boost": ("人気に応える", "単勝オッズが3番人気以上の時能力アップ", True),
+        "nige_oikomi_odds10_big_boost": ("穴の逃げ追込", "逃げ馬か追込馬に騎乗した時、その馬のオッズが10倍以上なら能力大アップ", True),
+        "true_nige_boost": ("逃げの真髄", "逃げ馬に騎乗で能力アップ(得意脚質逃げ系のみ・決め打ちの逃げはNG)", True),
+        "senko_sashi_odds10_big_boost": ("穴の先行差し", "先行馬か差し馬に騎乗した時、その馬のオッズが10倍以上なら能力大アップ", True),
+        "dist_1600_plus_boost": ("マイル〜中長距離巧者", "1600m以上のレースの時、能力アップ", True),
+        "true_oikomi_boost": ("追込の真髄", "追込馬に騎乗で能力アップ(得意脚質が追込のみ・決め打ちNG)", True),
+        "pop_4th_or_lower_boost": ("伏兵の嗅覚", "単勝オッズが4番人気以下の時能力アップ", True),
+        "odds_30_big_boost": ("大穴狙い", "オッズが30倍以上の時、能力大アップ", True),
+        "long_horse_short_debuff_cut": ("短縮カバー", "距離下限が1700〜の馬に騎乗時、適正-100m以下のレースでのデバフ軽減", True),
+        "consecutive_rides_boost": ("継続騎乗の呼吸", "継続騎乗で能力アップ(MAX5回分)", True),
+        "front_style_boost": ("前受け巧者", "逃げ、先行馬に騎乗時、能力アップ", True),
+        "speed_85_boost": ("スピード馬御し", "騎乗馬のスピードが85以上で能力アップ", True),
+        "good_or_poor_zero_stam": ("省エネ凡走", "好調以下で凡走するが、体力消耗が0になり、調子変動はそのまま行われる", False),
+        "odds_15_boost": ("中穴一撃", "単勝オッズ15倍以上で能力アップ", True),
+        "jockey_change_boost": ("乗り替わり勝負", "前走と違う騎手の時(乗り替わり)に能力アップ", True),
+        "short_horse_long_debuff_cut": ("延長カバー", "距離上限が〜1500の馬に騎乗時、適正+100m以上のレースでのデバフ軽減", True),
+        "lone_nige_boost": ("単騎逃げ", "逃げ馬が一頭のみの時、能力大アップ", True),
+        "gate_1_2_boost": ("最内・2枠巧者", "1枠・2枠の時に能力アップ", True),
+        "age_2_boost": ("2歳戦巧者", "2歳戦に騎乗で能力アップ", True),
+        "dist_800_1500_boost": ("短距離巧者", "800〜1500までのレースに騎乗時、能力アップ", True),
+        "back_style_boost": ("差し追込巧者", "差し、追込馬に騎乗の際、能力アップ", True),
+        "shift_forward_chance": ("前目位置取り", "指示した脚質の一列前に位置取ることがある", True),
+    }
+    for code, (name, desc, is_plus) in extra_specs.items():
+        if code not in SKILL_CATALOG:
+            if "SkillSpec" in globals():
+                try:
+                    SKILL_CATALOG[code] = SkillSpec(code=code, name=name, desc=desc, is_plus=is_plus)
+                except TypeError:
+                    SKILL_CATALOG[code] = {"name": name, "desc": desc, "is_plus": is_plus}
+            else:
+                SKILL_CATALOG[code] = {"name": name, "desc": desc, "is_plus": is_plus}
 
 
 def roll_skill_gacha(
