@@ -344,7 +344,7 @@ def _shift_style_forward(style: str) -> str:
 
 
 def create_npc_jockeys() -> List[Jockey]:
-    return [
+    jockeys=[
         Jockey(
             id="npc_koshimura",
             name="越村友洋",
@@ -535,6 +535,11 @@ def create_npc_jockeys() -> List[Jockey]:
             
         ),
     ]
+_ensure_npc_skill_catalog()
+for j in jockeys:
+    refresh_jockey_skill_desc(j)
+return jockeys
+
 
 
 def evaluate_jockey_for_race(
