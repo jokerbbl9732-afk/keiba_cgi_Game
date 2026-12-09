@@ -535,10 +535,10 @@ def create_npc_jockeys() -> List[Jockey]:
             
         ),
     ]
-_ensure_npc_skill_catalog()
-for j in jockeys:
-    refresh_jockey_skill_desc(j)
-return jockeys
+　　　　_ensure_npc_skill_catalog()
+　　　　for j in jockeys:
+        refresh_jockey_skill_desc(j)
+　　　　return jockeys
 
 
 
