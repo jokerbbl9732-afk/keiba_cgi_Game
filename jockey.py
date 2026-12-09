@@ -100,7 +100,7 @@ SKILL_CATALOG: Dict[str, SkillSpec] = {
     ),
     "weekly_rides_boost": SkillSpec(
         code="weekly_rides_boost",
-        name="多忙の鞍上",
+        name="スーパータフネス",
         desc="その週（1週10R）に騎乗するレースが多いほど能力アップ",
         is_plus=True,
     ),
@@ -273,69 +273,228 @@ def roll_skill_gacha(
     gacha_type = "プラス確定ガチャ（1億円）" if plus_only else "ランダム特殊能力ガチャ（3,000万円）"
     return picked, f"{gacha_type}で {jockey.name} が「{picked.name}」を習得！（{picked.desc}）"
 
-
 @dataclass
 class RaceEffect:
-    """レース計算に渡す騎手由来の補正まとめ"""
-    stamina_mult: float = 1.0
-    allow_condition_change: bool = True
-    effective_condition: Optional[Condition] = None
     score_mult: float = 1.0
+    stamina_mult: float = 1.0
+    effective_condition: Optional[Condition] = None
     force_poor_run: bool = False
+    allow_condition_change: bool = False
+    dist_debuff_mult: float = 1.0
+    effective_style: Optional[str] = None
     triggered_skills: List[str] = field(default_factory=list)
 
 
+def _shift_style_forward(style: str) -> str:
+    order = ["追込", "差し", "先行", "逃げ"]
+    mapping = {
+        "直勝負": "追込",
+        "追込": "差し",
+        "まくり": "差し",
+        "差し": "先行",
+        "中団": "先行",
+        "好位": "先行",
+        "先行": "逃げ",
+        "逃先行": "逃げ",
+    }
+    if style in mapping:
+        return mapping[style]
+    if style in order:
+        idx = order.index(style)
+        return order[min(len(order) - 1, idx + 1)]
+    return style
+
+
 def create_npc_jockeys() -> List[Jockey]:
-    """固有スキル7種を割り当てたNPC騎手7名を生成（名前は適宜書き換え）"""
     return [
         Jockey(
-            id="npc_stakes",
-            name="尾牧太志",
-            nige=82.0, senkou=95.0, sashi=94.0, oikomi=80.0,
-            skills=["stakes_boost"],
-            skill_desc="重賞レースに騎乗すると能力アップ",
-        ),
-        Jockey(
-            id="npc_all_in",
+            id="npc_koshimura",
             name="越村友洋",
-            nige=74.0, senkou=83.0, sashi=95.0, oikomi=92.0,
+            nige=74.0, senko=83.0, sashi=94.0, oikomi=93.0,
             skills=["stamina_175_cond_up"],
-            skill_desc="消費体力1.75倍になるが、調子を一段階上げて出走",
+            skill_description="体力消費1.75倍で調子一段階上昇",
         ),
         Jockey(
-            id="npc_busy_week",
-            name="平瀬亘",
-            nige=78.0, senkou=80.0, sashi=78.0, oikomi=76.0,
-            skills=["weekly_rides_boost"],
-            skill_desc="その週（1週10R）に騎乗するレースが多いほど能力アップ",
-        ),
-        Jockey(
-            id="npc_check_only",
-            name="小滝龍平",
-            nige=74.0, senkou=78.0, sashi=72.0, oikomi=68.0,
-            skills=["good_or_poor_zero_stam"],
-            skill_desc="好調以下なら凡走するが、消費体力0＆調子は通常通り変動",
-        ),
-        Jockey(
-            id="npc_inner_gate",
+            id="npc_shinohara",
             name="篠原修",
-            nige=90.0, senkou=90.0, sashi=72.0, oikomi=74.0,
+            nige=90.0, senko=90.0, sashi=75.0, oikomi=72.0,
             skills=["inner_gate_boost"],
-            skill_desc="内枠（1〜4枠）のレースで能力アップ",
+            skill_description="内枠(1〜4枠)で能力アップ",
         ),
         Jockey(
-            id="npc_longshot_15",
-            name="小滝桔平",
-            nige=76.0, senkou=70.0, sashi=70.0, oikomi=70.0,
-            skills=["odds_15_boost"],
-            skill_desc="単勝オッズ15倍以上で能力アップ",
+            id="npc_omaki",
+            name="尾牧太志",
+            nige=82.0, senko=95.0, sashi=94.0, oikomi=79.0,
+            skills=["stakes_boost"],
+            skill_description="重賞で能力アップ",
         ),
         Jockey(
-            id="npc_true_nige",
+            id="npc_hirase",
+            name="平瀬亘",
+            nige=78.0, senko=82.0, sashi=80.0, oikomi=81.0,
+            skills=["weekly_rides_boost"],
+            skill_description="その週の騎乗が多いほど能力アップ",
+        ),
+        Jockey(
+            id="npc_sakano",
+            name="坂野久",
+            nige=73.0, senko=64.0, sashi=61.0, oikomi=62.0,
+            skills=["pop_top3_boost"],
+            skill_description="単勝オッズが3番人気以上の時能力アップ",
+        ),
+        Jockey(
+            id="npc_toyama",
+            name="遠山信吾",
+            nige=82.0, senko=67.0, sashi=71.0, oikomi=83.0,
+            skills=["nige_oikomi_odds10_big_boost"],
+            skill_description="逃げ馬か追込馬に騎乗した時、その馬のオッズが10倍以上なら能力大アップ",
+        ),
+        Jockey(
+            id="npc_tao",
             name="田尾豊一",
-            nige=92.0, senkou=88.0, sashi=65.0, oikomi=52.0,
+            nige=92.0, senko=88.0, sashi=65.0, oikomi=60.0,
             skills=["true_nige_boost"],
-            skill_desc="大逃げ・逃げが得意脚質の馬で逃げ系を選択すると能力アップ",
+            skill_description="逃げ馬に騎乗で能力アップ(得意脚質逃げ系のみ・決め打ちの逃げはNG)",
+        ),
+        Jockey(
+            id="npc_takai",
+            name="高井永教",
+            nige=77.0, senko=80.0, sashi=80.0, oikomi=78.0,
+            skills=["senko_sashi_odds10_big_boost"],
+            skill_description="先行馬か差し馬に騎乗した時、その馬のオッズが10倍以上なら能力大アップ",
+        ),
+        Jockey(
+            id="npc_matsumoto",
+            name="松本大紀",
+            nige=76.0, senko=73.0, sashi=72.0, oikomi=71.0,
+            skills=["dist_1600_plus_boost"],
+            skill_description="1600m以上のレースの時、能力アップ",
+        ),
+        Jockey(
+            id="npc_yamaki",
+            name="山木沙毅人",
+            nige=64.0, senko=68.0, sashi=82.0, oikomi=91.0,
+            skills=["true_oikomi_boost"],
+            skill_description="追込馬に騎乗で能力アップ(得意脚質が追込のみ・決め打ちNG)",
+        ),
+        Jockey(
+            id="npc_kinjo",
+            name="金城大誠",
+            nige=68.0, senko=79.0, sashi=78.0, oikomi=80.0,
+            skills=["pop_4th_or_lower_boost"],
+            skill_description="単勝オッズが4番人気以下の時能力アップ",
+        ),
+        Jockey(
+            id="npc_sakahata",
+            name="坂畑正一",
+            nige=65.0, senko=70.0, sashi=71.0, oikomi=70.0,
+            skills=["odds_30_big_boost"],
+            skill_description="オッズが30倍以上の時、能力大アップ",
+        ),
+        Jockey(
+            id="npc_sakamura",
+            name="酒村達矢",
+            nige=73.0, senko=72.0, sashi=67.0, oikomi=69.0,
+            skills=["long_horse_short_debuff_cut"],
+            skill_description="距離下限が1700〜の馬に騎乗時、適正-100m以下のレースでのデバフ軽減",
+        ),
+        Jockey(
+            id="npc_takada",
+            name="高田智宏",
+            nige=76.0, senko=81.0, sashi=80.0, oikomi=74.0,
+            skills=["consecutive_rides_boost"],
+            skill_description="継続騎乗で能力アップ(MAX5回分)",
+        ),
+        Jockey(
+            id="npc_shinogami",
+            name="篠上貫汰",
+            nige=76.0, senko=70.0, sashi=69.0, oikomi=68.0,
+            skills=["front_style_boost"],
+            skill_description="逃げ、先行馬に騎乗時、能力アップ",
+        ),
+        Jockey(
+            id="npc_sawahara",
+            name="沢原陽一",
+            nige=71.0, senko=70.0, sashi=60.0, oikomi=60.0,
+            skills=["speed_85_boost"],
+            skill_description="騎乗馬のスピードが85以上で能力アップ",
+        ),
+        Jockey(
+            id="npc_kotaki_r",
+            name="小滝龍平",
+            nige=75.0, senko=78.0, sashi=73.0, oikomi=79.0,
+            skills=["good_or_poor_zero_stam"],
+            skill_description="好調以下で凡走するが、体力消耗が0になり、調子変動はそのまま行われる",
+        ),
+        Jockey(
+            id="npc_kotaki_k",
+            name="小滝桔平",
+            nige=76.0, senko=75.0, sashi=70.0, oikomi=68.0,
+            skills=["odds_15_boost"],
+            skill_description="単勝オッズ15倍以上で能力アップ",
+        ),
+        Jockey(
+            id="npc_sasai",
+            name="佐々井佳麗",
+            nige=81.0, senko=80.0, sashi=68.0, oikomi=67.0,
+            skills=["jockey_change_boost"],
+            skill_description="前走と違う騎手の時(乗り替わり)に能力アップ",
+        ),
+        Jockey(
+            id="npc_kugiura",
+            name="釘浦蓮太",
+            nige=79.0, senko=75.0, sashi=76.0, oikomi=71.0,
+            skills=["short_horse_long_debuff_cut"],
+            skill_description="距離上限が〜1500の馬に騎乗時、適正+100m以上のレースでのデバフ軽減",
+        ),
+        Jockey(
+            id="npc_shikatsu",
+            name="四方津美奈",
+            nige=90.0, senko=65.0, sashi=60.0, oikomi=50.0,
+            skills=["lone_nige_boost"],
+            skill_description="逃げ馬が一頭のみの時、能力大アップ",
+        ),
+        Jockey(
+            id="npc_nagato",
+            name="長門侑久",
+            nige=74.0, senko=77.0, sashi=72.0, oikomi=61.0,
+            skills=["gate_1_2_boost"],
+            skill_description="1枠・2枠の時に能力アップ",
+        ),
+        Jockey(
+            id="npc_sasase",
+            name="笹瀬克之",
+            nige=70.0, senko=71.0, sashi=66.0, oikomi=61.0,
+            skills=["age_2_boost"],
+            skill_description="2歳戦に騎乗で能力アップ",
+        ),
+        Jockey(
+            id="npc_nishikata",
+            name="西方翔太",
+            nige=72.0, senko=68.0, sashi=62.0, oikomi=61.0,
+            skills=["dist_800_1500_boost"],
+            skill_description="800〜1500までのレースに騎乗時、能力アップ",
+        ),
+        Jockey(
+            id="npc_yamakitani",
+            name="山木谷大三",
+            nige=71.0, senko=70.0, sashi=72.0, oikomi=74.0,
+            skills=["back_style_boost"],
+            skill_description="差し、追込馬に騎乗の際、能力アップ",
+        ),
+        Jockey(
+            id="npc_sakahashi",
+            name="坂橋亮佑",
+            nige=65.0, senko=55.0, sashi=52.0, oikomi=51.0,
+            skills=["shift_forward_chance"],
+            skill_description="指示した脚質の一列前に位置取ることがある",
+        ),
+        Jockey(
+            id="npc_kambe",
+            name="神部風磨",
+            nige=57.0, senko=65.0, sashi=51.0, oikomi=50.0,
+            skills=["shift_forward_chance"],
+            skill_description="指示した脚質の一列前に位置取ることがある",
         ),
     ]
 
@@ -345,17 +504,38 @@ def evaluate_jockey_for_race(
     horse_style: str,
     horse_best_style: str,
     horse_condition: Condition,
-    odds: float,
-    gate_no: int,
+    odds: float = 0.0,
+    gate_no: int = 1,
     is_stakes: bool = False,
     weekly_rides: int = 1,
+    distance: int = 1600,
+    distance_min: int = 1200,
+    distance_max: int = 2000,
+    horse_speed: float = 0.0,
+    is_age_2_race: bool = False,
+    consecutive_rides: int = 0,
+    is_jockey_change: bool = False,
+    is_lone_nige: bool = False,
 ) -> RaceEffect:
-    eff = RaceEffect(effective_condition=horse_condition)
+    eff = RaceEffect(effective_condition=horse_condition, effective_style=horse_style)
+    skills = set(jockey.skills)
 
-    prof = jockey.get_proficiency(horse_style)
+    # 脚質一列前位置取り判定（先に確定させてから脚質適性・スキルを評価）
+    active_style = horse_style
+    if "shift_forward_chance" in skills and random.random() < 0.45:
+        shifted = _shift_style_forward(horse_style)
+        if shifted != horse_style:
+            active_style = shifted
+            eff.effective_style = shifted
+            eff.triggered_skills.append(f"位置取り前進({horse_style}→{shifted})")
+
+    prof = jockey.get_proficiency(active_style)
     eff.score_mult *= 1.0 + (prof - 70.0) * 0.0018
 
-    skills = set(jockey.skills)
+    nige_group = {"大逃げ", "逃げ"}
+    senko_group = {"逃先行", "先行", "好位"}
+    sashi_group = {"中団", "差し", "まくり"}
+    oikomi_group = {"追込", "直勝負"}
 
     if "stakes_boost" in skills and is_stakes:
         eff.score_mult *= 1.07
@@ -376,16 +556,64 @@ def evaluate_jockey_for_race(
         eff.score_mult *= 1.06
         eff.triggered_skills.append(f"内枠({gate_no}枠)で能力アップ")
 
-        
-    if "odds_15_boost" in skills and odds >= 15.0:
-        eff.score_mult *= 1.08
-        eff.triggered_skills.append(f"オッズ{odds:.1f}倍(15倍以上)で能力アップ")
-
+    if "gate_1_2_boost" in skills and 1 <= gate_no <= 2:
+        eff.score_mult *= 1.09
+        eff.triggered_skills.append(f"好枠({gate_no}枠)で能力アップ")
 
     if "true_nige_boost" in skills:
-        if horse_best_style in ("大逃げ", "逃げ") and horse_style in ("大逃げ", "逃げ"):
+        if horse_best_style in nige_group and active_style in nige_group:
             eff.score_mult *= 1.08
             eff.triggered_skills.append("逃げ適性馬×逃げ系選択で能力アップ")
+
+    if "true_oikomi_boost" in skills:
+        if horse_best_style in oikomi_group and active_style in oikomi_group:
+            eff.score_mult *= 1.08
+            eff.triggered_skills.append("追込適性馬×追込系選択で能力アップ")
+
+    if "front_style_boost" in skills and active_style in (nige_group | senko_group):
+        eff.score_mult *= 1.06
+        eff.triggered_skills.append("逃げ・先行騎乗で能力アップ")
+
+    if "back_style_boost" in skills and active_style in (sashi_group | oikomi_group):
+        eff.score_mult *= 1.06
+        eff.triggered_skills.append("差し・追込騎乗で能力アップ")
+
+    if "lone_nige_boost" in skills and is_lone_nige and active_style in nige_group:
+        eff.score_mult *= 1.13
+        eff.triggered_skills.append("単騎逃げで能力大アップ")
+
+    if "dist_1600_plus_boost" in skills and distance >= 1600:
+        eff.score_mult *= 1.06
+        eff.triggered_skills.append(f"{distance}m(1600m以上)で能力アップ")
+
+    if "dist_800_1500_boost" in skills and 800 <= distance <= 1500:
+        eff.score_mult *= 1.06
+        eff.triggered_skills.append(f"{distance}m(800〜1500m)で能力アップ")
+
+    if "long_horse_short_debuff_cut" in skills and distance_min >= 1700 and distance <= distance_min - 100:
+        eff.dist_debuff_mult *= 0.5
+        eff.triggered_skills.append("距離短縮デバフ軽減")
+
+    if "short_horse_long_debuff_cut" in skills and distance_max <= 1500 and distance >= distance_max + 100:
+        eff.dist_debuff_mult *= 0.5
+        eff.triggered_skills.append("距離延長デバフ軽減")
+
+    if "consecutive_rides_boost" in skills and consecutive_rides >= 1:
+        capped = min(5, consecutive_rides)
+        eff.score_mult *= 1.0 + capped * 0.025
+        eff.triggered_skills.append(f"継続騎乗({capped}回目)で能力アップ")
+
+    if "jockey_change_boost" in skills and is_jockey_change:
+        eff.score_mult *= 1.07
+        eff.triggered_skills.append("乗り替わりで能力アップ")
+
+    if "speed_85_boost" in skills and horse_speed >= 85.0:
+        eff.score_mult *= 1.06
+        eff.triggered_skills.append("スピード85以上で能力アップ")
+
+    if "age_2_boost" in skills and is_age_2_race:
+        eff.score_mult *= 1.08
+        eff.triggered_skills.append("2歳戦騎乗で能力アップ")
 
     if "good_or_poor_zero_stam" in skills:
         if horse_condition.level < Condition.GOOD.level:
@@ -398,3 +626,4 @@ def evaluate_jockey_for_race(
             eff.triggered_skills.append("好調以上のため通常出走")
 
     return eff
+
