@@ -356,12 +356,23 @@ def simulate_race(
     if len(entries) < field_size:
         entries.extend(_build_npc_field(course, field_size - len(entries), npc_jockeys))
     random.shuffle(entries)
-    pace = determine_pace([e.chosen_style for e in entries])
+
+    nige_group = {"大逃げ", "逃げ"}
+    senko_group = {"逃先行", "先行", "好位"}
+    sashi_group = {"中団", "差し", "まくり"}
+    oikomi_group = {"追込", "直勝負"}
+
+    nige_count = sum(1 for e in entries if e.chosen_style in nige_group)
+    is_lone_nige = (nige_count == 1)
+    is_age_2_race = (
+        getattr(course, "age_limit", None) == 2
+        or "2歳" in getattr(course, "name", "")
+        or "2歳" in getattr(course, "race_class", "")
+    )
     base_cost = get_base_stamina_cost(course.race_class, course.is_stakes)
 
-    prepared: List[Tuple[int, RaceEntry, RaceEffect, List[str], float]] = []
-    base_powers: List[float] = []
-
+    # 先に全頭の騎手評価と前進位置取りを確定させ、レース全体のペースを決定する
+    eval_list: List[Tuple[int, RaceEntry, RaceEffect, List[str], str]] = []
     for gate_idx, ent in enumerate(entries, start=1):
         h = ent.horse
         j = ent.jockey
@@ -375,6 +386,11 @@ def simulate_race(
             ren_tou_mult = 1.5 + (h.consecutive_races - 2) * 0.5
             events.append(f"連闘({h.consecutive_races}週連続)")
 
+        prev_jockey_id = getattr(h, "last_jockey_id", None)
+        prev_consec = getattr(h, "consecutive_jockey_rides", 0)
+        is_jockey_change = (prev_jockey_id is not None and prev_jockey_id != j.id)
+        consec_rides = (prev_consec + 1) if (prev_jockey_id == j.id) else 0
+
         eff: RaceEffect = evaluate_jockey_for_race(
             jockey=j,
             horse_style=ent.chosen_style,
@@ -384,17 +400,35 @@ def simulate_race(
             gate_no=gate_idx,
             is_stakes=course.is_stakes,
             weekly_rides=jockey_weekly_rides.get(j.id, 1),
+            distance=course.distance,
+            distance_min=h.distance_min,
+            distance_max=h.distance_max,
+            horse_speed=h.speed,
+            is_age_2_race=is_age_2_race,
+            consecutive_rides=consec_rides,
+            is_jockey_change=is_jockey_change,
+            is_lone_nige=is_lone_nige,
         )
-        # 仮オッズ判定分の文言が先に入っている場合は、後で最終オッズ基準に差し替える
-        eff.triggered_skills = [
-            s for s in eff.triggered_skills if "(15倍以上)で能力アップ" not in s
-        ]
+
+        # 今回の騎手履歴を馬に保存
+        setattr(h, "last_jockey_id", j.id)
+        setattr(h, "consecutive_jockey_rides", consec_rides + 1)
 
         stamina_cost = round(base_cost * ren_tou_mult * eff.stamina_mult, 1)
         if not h.is_npc:
             h.stamina_hp = round(max(0.0, h.stamina_hp - stamina_cost), 1)
             events.append(f"体力-{stamina_cost}")
 
+        active_style = eff.effective_style or ent.chosen_style
+        eval_list.append((gate_idx, ent, eff, events, active_style))
+
+    pace = determine_pace([item[4] for item in eval_list])
+
+    prepared: List[Tuple[int, RaceEntry, RaceEffect, List[str], str, float]] = []
+    base_powers: List[float] = []
+
+    for gate_idx, ent, eff, events, active_style in eval_list:
+        h = ent.horse
         cond = eff.effective_condition or h.condition
         cond_mult = {
             Condition.BAD: 0.94,
@@ -406,9 +440,15 @@ def simulate_race(
         hp_ratio = (h.stamina_hp / h.max_stamina_hp) if h.max_stamina_hp > 0 else 1.0
         fatigue_mult = 1.0 if hp_ratio >= 0.35 else (0.85 + 0.42 * hp_ratio)
 
-        dist_mod = _distance_aptitude_modifier(h.distance_min, h.distance_max, course.distance)
-        if dist_mod < 1.0:
-            events.append(f"距離適性外({h.distance_min}〜{h.distance_max}m)")
+        raw_dist_mod = _distance_aptitude_modifier(h.distance_min, h.distance_max, course.distance)
+        if raw_dist_mod < 1.0:
+            dist_mod = 1.0 - (1.0 - raw_dist_mod) * eff.dist_debuff_mult
+            if eff.dist_debuff_mult < 1.0:
+                events.append(f"距離適性外・デバフ軽減({h.distance_min}〜{h.distance_max}m)")
+            else:
+                events.append(f"距離適性外({h.distance_min}〜{h.distance_max}m)")
+        else:
+            dist_mod = raw_dist_mod
 
         base_stat = h.speed * 0.42 + h.sustain * 0.30 + h.burst * 0.28
         power = (
@@ -416,8 +456,8 @@ def simulate_race(
             * cond_mult
             * fatigue_mult
             * dist_mod
-            * _pace_style_modifier(pace, ent.chosen_style)
-            * _style_aptitude_bonus(h.best_style, ent.chosen_style)
+            * _pace_style_modifier(pace, active_style)
+            * _style_aptitude_bonus(h.best_style, active_style)
             * _pace_aptitude_modifier(h.pace_aptitude, pace)
             * _venue_aptitude_modifier(h.venue_aptitude, course.venue)
             * eff.score_mult
@@ -427,22 +467,53 @@ def simulate_race(
 
         clamped_power = max(10.0, power)
         base_powers.append(clamped_power)
-        prepared.append((gate_idx, ent, eff, events, clamped_power))
+        prepared.append((gate_idx, ent, eff, events, active_style, clamped_power))
 
+    # 基準オッズと人気順位を算出
     total_base_p = sum(base_powers) or 1.0
+    base_odds_list: List[float] = []
+    for idx in range(len(prepared)):
+        win_prob = max(0.03, min(0.65, base_powers[idx] / total_base_p))
+        base_odds_list.append(round(max(1.2, 0.82 / win_prob), 1))
+
+    # オッズが低い順（人気順）に1位〜12位のランクを付与
+    sorted_indices = sorted(range(len(base_odds_list)), key=lambda i: (base_odds_list[i], -base_powers[i]))
+    popularity_rank: Dict[int, int] = {orig_idx: pop for pop, orig_idx in enumerate(sorted_indices, start=1)}
+
     raw_powers: List[float] = []
     scored: List[Tuple[float, int, RaceEntry, RaceEffect, List[str]]] = []
 
-    for idx, (gate_idx, ent, eff, events, clamped_power) in enumerate(prepared):
-        win_prob = max(0.03, min(0.65, base_powers[idx] / total_base_p))
-        final_odds = round(max(1.2, 0.82 / win_prob), 1)
-
-        skills = getattr(ent.jockey, "skills", None) or []
+    for idx, (gate_idx, ent, eff, events, active_style, clamped_power) in enumerate(prepared):
+        cur_odds = base_odds_list[idx]
+        pop = popularity_rank[idx]
+        skills = set(getattr(ent.jockey, "skills", None) or [])
         final_power = clamped_power
-        if "odds_15_boost" in skills and final_odds >= 15.0:
-            final_power = max(10.0, clamped_power * 1.08)
-            eff.triggered_skills.append(f"オッズ{final_odds:.1f}倍(15倍以上)で能力アップ")
 
+        if "pop_top3_boost" in skills and pop <= 3:
+            final_power *= 1.06
+            eff.triggered_skills.append(f"{pop}番人気(3番人気以内)で能力アップ")
+
+        if "pop_4th_or_lower_boost" in skills and pop >= 4:
+            final_power *= 1.06
+            eff.triggered_skills.append(f"{pop}番人気(4番人気以下)で能力アップ")
+
+        if "odds_15_boost" in skills and cur_odds >= 15.0:
+            final_power *= 1.08
+            eff.triggered_skills.append(f"オッズ{cur_odds:.1f}倍(15倍以上)で能力アップ")
+
+        if "odds_30_big_boost" in skills and cur_odds >= 30.0:
+            final_power *= 1.15
+            eff.triggered_skills.append(f"オッズ{cur_odds:.1f}倍(30倍以上)で能力大アップ")
+
+        if "nige_oikomi_odds10_big_boost" in skills and active_style in (nige_group | oikomi_group) and cur_odds >= 10.0:
+            final_power *= 1.13
+            eff.triggered_skills.append(f"逃げ/追込×オッズ{cur_odds:.1f}倍(10倍以上)で能力大アップ")
+
+        if "senko_sashi_odds10_big_boost" in skills and active_style in (senko_group | sashi_group) and cur_odds >= 10.0:
+            final_power *= 1.13
+            eff.triggered_skills.append(f"先行/差し×オッズ{cur_odds:.1f}倍(10倍以上)で能力大アップ")
+
+        final_power = max(10.0, final_power)
         raw_powers.append(final_power)
         final_score = final_power * random.uniform(0.93, 1.07)
         scored.append((final_score, gate_idx, ent, eff, events))
@@ -454,6 +525,9 @@ def simulate_race(
     for idx, ent in enumerate(entries):
         win_prob = max(0.03, min(0.65, raw_powers[idx] / total_p))
         odds_by_horse_id[ent.horse.id] = round(max(1.2, 0.82 / win_prob), 1)
+
+    prize_table = {
+
 
     prize_table = {
         1: course.prize_1st,
