@@ -527,9 +527,6 @@ def simulate_race(
         odds_by_horse_id[ent.horse.id] = round(max(1.2, 0.82 / win_prob), 1)
 
     prize_table = {
-
-
-    prize_table = {
         1: course.prize_1st,
         2: int(course.prize_1st * 0.40),
         3: int(course.prize_1st * 0.25),
