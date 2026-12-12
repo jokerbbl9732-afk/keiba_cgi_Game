@@ -372,14 +372,14 @@
         </select>
       </label>
 
-          <h3>今週（{{ state.clock.label() }}）の登録状況</h3>
+    <h3>今週（{{ state.clock.label() }}）の登録状況</h3>
     {% set has_this = namespace(flag=false) %}
     {% for r_no, r_list in this_week_entries.items() %}
       {% for ent in r_list %}
         {% set has_this.flag = true %}
         <div class="reg-item">
           <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-          {% if owner is defined and owner and ent.horse.owner_id == owner.id %}
+          {% if owner and ent.horse.owner_id == owner.owner_id %}
             <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
               <input type="hidden" name="target_week" value="{{ cur_week }}" />
               <input type="hidden" name="race_no" value="{{ r_no }}" />
@@ -401,7 +401,7 @@
         {% set has_next.flag = true %}
         <div class="reg-item">
           <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-          {% if owner is defined and owner and ent.horse.owner_id == owner.id %}
+          {% if owner and ent.horse.owner_id == owner.owner_id %}
             <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
               <input type="hidden" name="target_week" value="{{ next_week_total }}" />
               <input type="hidden" name="race_no" value="{{ r_no }}" />
