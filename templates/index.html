@@ -372,24 +372,21 @@
         </select>
       </label>
 
-      <div>
-        <button type="submit">出走登録</button>
-      </div>
-    </form>
-
-    <h3>今週（{{ state.clock.label() }}）の登録状況</h3>
+          <h3>今週（{{ state.clock.label() }}）の登録状況</h3>
     {% set has_this = namespace(flag=false) %}
     {% for r_no, r_list in this_week_entries.items() %}
       {% for ent in r_list %}
         {% set has_this.flag = true %}
         <div class="reg-item">
           <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-          <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
-            <input type="hidden" name="target_week" value="{{ cur_week }}" />
-            <input type="hidden" name="race_no" value="{{ r_no }}" />
-            <input type="hidden" name="idx" value="{{ loop.index0 }}" />
-            <button type="submit" class="btn-sub">取消</button>
-          </form>
+          {% if owner is defined and owner and ent.horse.owner_id == owner.id %}
+            <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
+              <input type="hidden" name="target_week" value="{{ cur_week }}" />
+              <input type="hidden" name="race_no" value="{{ r_no }}" />
+              <input type="hidden" name="idx" value="{{ loop.index0 }}" />
+              <button type="submit" class="btn-sub">取消</button>
+            </form>
+          {% endif %}
         </div>
       {% endfor %}
     {% endfor %}
@@ -404,19 +401,21 @@
         {% set has_next.flag = true %}
         <div class="reg-item">
           <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-          <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
-            <input type="hidden" name="target_week" value="{{ next_week_total }}" />
-            <input type="hidden" name="race_no" value="{{ r_no }}" />
-            <input type="hidden" name="idx" value="{{ loop.index0 }}" />
-            <button type="submit" class="btn-sub">取消</button>
-          </form>
+          {% if owner is defined and owner and ent.horse.owner_id == owner.id %}
+            <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
+              <input type="hidden" name="target_week" value="{{ next_week_total }}" />
+              <input type="hidden" name="race_no" value="{{ r_no }}" />
+              <input type="hidden" name="idx" value="{{ loop.index0 }}" />
+              <button type="submit" class="btn-sub">取消</button>
+            </form>
+          {% endif %}
         </div>
       {% endfor %}
     {% endfor %}
     {% if not has_next.flag %}
       <div>まだ来週の予約登録はありません。</div>
     {% endif %}
-  </div>
+
 
   <h2>生産（繁殖牝馬 × 種牡馬）</h2>
   <div class="panel">
