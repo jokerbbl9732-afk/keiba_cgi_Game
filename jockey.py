@@ -523,52 +523,6 @@ def clear_negative_trait_in_training(jockey: Any, chance: float = 0.5) -> Option
     return None
 
 
-@app.route("/skill_gacha", methods=["POST"])
-def skill_gacha_route():
-    WORLD.sync_time()
-    owner = current_owner()
-    if owner is None:
-        return redirect(url_for("login_route"))
-
-    jockey_id = (request.form.get("jockey_id") or "").strip()
-    gacha_mode = (request.form.get("gacha_mode") or "trait").strip()
-    jockey = WORLD.find_jockey(owner, jockey_id)
-
-    if not jockey:
-        owner.messages.append("対象の騎手が見つかりませんでした。")
-        return redirect(url_for("index"))
-
-    # 1回1億円：固有スキルガチャ
-    if gacha_mode in ("signature", "sig", "100m", "plus"):
-        cost = SIGNATURE_GACHA_COST
-        if owner.funds < cost:
-            owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
-            return redirect(url_for("index"))
-
-        owner.funds -= cost
-        picked, msg = roll_signature_skill_gacha(jockey)
-        if picked is None:
-            owner.funds += cost
-        owner.messages.append(msg)
-        return redirect(url_for("index"))
-
-    # 1回3,000万円：特殊能力ガチャ（自分の騎手限定）
-    if not is_owned_jockey(owner, jockey):
-        owner.messages.append("3,000万円の特殊能力ガチャは自分の騎手限定です。")
-        return redirect(url_for("index"))
-
-    cost = TRAIT_GACHA_COST
-    if owner.funds < cost:
-        owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
-        return redirect(url_for("index"))
-
-    owner.funds -= cost
-    picked, msg = roll_special_trait_gacha(jockey)
-    if picked is None:
-        owner.funds += cost
-    owner.messages.append(msg)
-    return redirect(url_for("index"))
-
 
 def roll_skill_gacha(
     jockey: Jockey,
