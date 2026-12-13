@@ -542,11 +542,11 @@ def create_jockey_route():
 
 
     
-        if hasattr(owner, "messages"):
+    if hasattr(owner, "messages"):
             owner.messages.append(text)
-        elif hasattr(WORLD, "messages"):
+    elif hasattr(WORLD, "messages"):
             WORLD.messages.append(text)
-        elif hasattr(view_state, "messages"):
+    elif hasattr(view_state, "messages"):
             view_state.messages.append(text)
 
     # すでに自分で作成した1人目の騎手がいる場合は追加させない
