@@ -868,6 +868,15 @@ def train_jockey_route():
     return redirect(url_for("index"))
 
 
+from jockey import (
+    SIGNATURE_GACHA_COST,
+    TRAIT_GACHA_COST,
+    is_owned_jockey,
+    roll_signature_skill_gacha,
+    roll_special_trait_gacha,
+)
+
+
 @app.route("/skill_gacha", methods=["POST"])
 def skill_gacha_route():
     WORLD.sync_time()
@@ -875,27 +884,43 @@ def skill_gacha_route():
     if owner is None:
         return redirect(url_for("login_route"))
 
-    jockey_id = request.form.get("jockey_id", "")
-    gacha_mode = request.form.get("gacha_mode", "random")
+    jockey_id = (request.form.get("jockey_id") or "").strip()
+    gacha_mode = (request.form.get("gacha_mode") or "trait").strip()
     jockey = WORLD.find_jockey(owner, jockey_id)
 
     if not jockey:
         owner.messages.append("対象の騎手が見つかりませんでした。")
         return redirect(url_for("index"))
 
-    plus_only = gacha_mode == "plus"
-    cost = GACHA_PLUS_COST if plus_only else GACHA_RANDOM_COST
+    if gacha_mode in ("signature", "sig", "100m", "plus"):
+        cost = SIGNATURE_GACHA_COST
+        if owner.funds < cost:
+            owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+            return redirect(url_for("index"))
 
+        owner.funds -= cost
+        picked, msg = roll_signature_skill_gacha(jockey)
+        if picked is None:
+            owner.funds += cost
+        owner.messages.append(msg)
+        return redirect(url_for("index"))
+
+    if not is_owned_jockey(owner, jockey):
+        owner.messages.append("3,000万円の特殊能力ガチャは自分の騎手限定です。")
+        return redirect(url_for("index"))
+
+    cost = TRAIT_GACHA_COST
     if owner.funds < cost:
         owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
         return redirect(url_for("index"))
 
     owner.funds -= cost
-    picked, msg = roll_skill_gacha(jockey, plus_only=plus_only)
+    picked, msg = roll_special_trait_gacha(jockey)
     if picked is None:
         owner.funds += cost
     owner.messages.append(msg)
     return redirect(url_for("index"))
+
 
 
 @app.route("/set_menu/<horse_id>", methods=["POST"])
