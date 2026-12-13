@@ -378,48 +378,54 @@
 
 
     <h3>今週（{{ state.clock.label() }}）の登録状況</h3>
-    {% set has_this = namespace(flag=false) %}
-    {% for r_no, r_list in this_week_entries.items() %}
-      {% for ent in r_list %}
-        {% set has_this.flag = true %}
-        <div class="reg-item">
-          <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-          {% if owner and ent.horse.owner_id == owner.owner_id %}
-            <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
-              <input type="hidden" name="target_week" value="{{ cur_week }}" />
-              <input type="hidden" name="race_no" value="{{ r_no }}" />
-              <input type="hidden" name="idx" value="{{ loop.index0 }}" />
-              <button type="submit" class="btn-sub">取消</button>
-            </form>
-          {% endif %}
-        </div>
-      {% endfor %}
-    {% endfor %}
-    {% if not has_this.flag %}
-      <div>まだ今週の出走登録はありません。</div>
-    {% endif %}
+{% set has_this = namespace(flag=false) %}
+{% for r_no, r_list in this_week_entries.items() %}
+  {% for ent in r_list %}
+    {% set has_this.flag = true %}
+    {% set h_obj = ent.horse if ent.horse is defined else ent %}
+    {% set h_oid = h_obj.owner_id if h_obj is defined and h_obj.owner_id is defined else (h_obj['owner_id'] if h_obj is mapping and 'owner_id' in h_obj else '') %}
+    {% set o_oid = owner.owner_id if owner and owner.owner_id is defined else (owner.id if owner and owner.id is defined else '') %}
+    <div class="reg-item">
+      <span>第{{ r_no }}R：<strong>{{ h_obj.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
+      {% if owner and o_oid != '' and (h_oid|string == o_oid|string) %}
+        <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
+          <input type="hidden" name="target_week" value="{{ cur_week }}" />
+          <input type="hidden" name="race_no" value="{{ r_no }}" />
+          <input type="hidden" name="idx" value="{{ loop.index0 }}" />
+          <button type="submit" class="btn-sub">取消</button>
+        </form>
+      {% endif %}
+    </div>
+  {% endfor %}
+{% endfor %}
+{% if not has_this.flag %}
+  <div>まだ今週の出走登録はありません。</div>
+{% endif %}
 
-    <h3>来週（{{ next_week_label }}）の予約登録状況</h3>
-    {% set has_next = namespace(flag=false) %}
-    {% for r_no, r_list in next_week_entries.items() %}
-      {% for ent in r_list %}
-        {% set has_next.flag = true %}
-        <div class="reg-item">
-          <span>第{{ r_no }}R：<strong>{{ ent.horse.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-          {% if owner and ent.horse.owner_id == owner.owner_id %}
-            <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
-              <input type="hidden" name="target_week" value="{{ next_week_total }}" />
-              <input type="hidden" name="race_no" value="{{ r_no }}" />
-              <input type="hidden" name="idx" value="{{ loop.index0 }}" />
-              <button type="submit" class="btn-sub">取消</button>
-            </form>
-          {% endif %}
-        </div>
-      {% endfor %}
-    {% endfor %}
-    {% if not has_next.flag %}
-      <div>まだ来週の予約登録はありません。</div>
-    {% endif %}
+<h3>来週（{{ next_week_label }}）の予約登録状況</h3>
+{% set has_next = namespace(flag=false) %}
+{% for r_no, r_list in next_week_entries.items() %}
+  {% for ent in r_list %}
+    {% set has_next.flag = true %}
+    {% set h_obj = ent.horse if ent.horse is defined else ent %}
+    {% set h_oid = h_obj.owner_id if h_obj is defined and h_obj.owner_id is defined else (h_obj['owner_id'] if h_obj is mapping and 'owner_id' in h_obj else '') %}
+    {% set o_oid = owner.owner_id if owner and owner.owner_id is defined else (owner.id if owner and owner.id is defined else '') %}
+    <div class="reg-item">
+      <span>第{{ r_no }}R：<strong>{{ h_obj.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
+      {% if owner and o_oid != '' and (h_oid|string == o_oid|string) %}
+        <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
+          <input type="hidden" name="target_week" value="{{ next_week_total }}" />
+          <input type="hidden" name="race_no" value="{{ r_no }}" />
+          <input type="hidden" name="idx" value="{{ loop.index0 }}" />
+          <button type="submit" class="btn-sub">取消</button>
+        </form>
+      {% endif %}
+    </div>
+  {% endfor %}
+{% endfor %}
+{% if not has_next.flag %}
+  <div>まだ来週の予約登録はありません。</div>
+{% endif %}
 
 
   <h2>生産（繁殖牝馬 × 種牡馬）</h2>
