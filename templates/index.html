@@ -706,7 +706,15 @@
       9: "#fb8c00", 10: "#fb8c00", 11: "#f48fb1", 12: "#f48fb1"
     };
     const DARK_GATES = new Set([2, 3, 4, 7, 8]);
-    const COAT_COLORS = ["#6d4c41", "#4e342e", "#8d6e63", "#3e2723", "#d7ccc8", "#5d4037"];
+    const COAT_COLORS = [
+  "#c68b59", // 明るめの鹿毛・栗毛系（ダート背景と区別しやすい）
+  "#a47148", // 鹿毛系
+  "#d4a373", // 明るい栗毛・栃栗毛系
+  "#7f5539", // 濃い鹿毛系
+  "#e6ccb2", // 芦毛・白毛系
+  "#9c6644"  // 栗毛系
+];
+
 
     function styleBasePos(style, t) {
       const earlyMap = {
@@ -787,11 +795,16 @@
       drawLeg(x + 7, by + 2, bStride2, "#2c1d19");
       drawLeg(x - 7, by + 2, fStride2, "#2c1d19");
 
+            // 胴体（輪郭線を入れて背景と同化しないようにする）
       ctx.fillStyle = coatColor;
+      ctx.strokeStyle = "#1b1412";
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.ellipse(x, by, 12, 5.6, 0.05, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
 
+      // ゼッケン
       ctx.fillStyle = gateColor;
       ctx.fillRect(x - 4.5, by - 4.5, 10, 7);
       ctx.strokeStyle = "#111";
@@ -803,8 +816,11 @@
       ctx.textBaseline = "middle";
       ctx.fillText(String(gateNo), x + 0.5, by - 1);
 
+      // 首〜頭・耳（輪郭線付き）
       const neckNod = Math.sin(phase * 2 + 0.5) * 1.6 * amp;
       ctx.fillStyle = coatColor;
+      ctx.strokeStyle = "#1b1412";
+      ctx.lineWidth = 1.0;
       ctx.beginPath();
       ctx.moveTo(x - 8, by - 2);
       ctx.lineTo(x - 15, by - 10 + neckNod);
@@ -812,12 +828,15 @@
       ctx.lineTo(x - 12, by + 2);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
 
       ctx.beginPath();
       ctx.moveTo(x - 14, by - 10 + neckNod);
       ctx.lineTo(x - 13.5, by - 13.5 + neckNod);
       ctx.lineTo(x - 16, by - 10 + neckNod);
       ctx.fill();
+      ctx.stroke();
+
 
       drawLeg(x + 8, by + 2.5, bStride1, coatColor);
       drawLeg(x - 8, by + 2.5, fStride1, coatColor);
