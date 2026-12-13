@@ -541,11 +541,7 @@ def create_jockey_route():
     return redirect(url_for("index"))
 
 
-    jockey_name = (request.form.get("jockey_name") or "").strip()[:12]
-    specialty = (request.form.get("specialty") or "senkou").strip()
-    view_state = WORLD.build_owner_view(owner)
-
-    def add_msg(text):
+    
         if hasattr(owner, "messages"):
             owner.messages.append(text)
         elif hasattr(WORLD, "messages"):
