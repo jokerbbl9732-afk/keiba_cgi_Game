@@ -265,7 +265,7 @@ def _ensure_npc_skill_catalog() -> None:
         "dist_1600_plus_boost": ("マイル〜中長距離巧者", "1600m以上のレースの時、能力アップ", True),
         "true_oikomi_boost": ("追込の真髄", "追込馬に騎乗で能力アップ(得意脚質が追込のみ・決め打ちNG)", True),
         "pop_4th_or_lower_boost": ("伏兵の嗅覚", "単勝オッズが4番人気以下の時能力アップ", True),
-        "odds_30_big_boost": ("大穴狙い", "オッズが30倍以上の時、能力大アップ", True),
+        "odds_30_big_boost": ("嵐を呼ぶ男", "オッズが30倍以上の時、能力大アップ", True),
         "long_horse_short_debuff_cut": ("短縮カバー", "距離下限が1700〜の馬に騎乗時、適正-100m以下のレースでのデバフ軽減", True),
         "consecutive_rides_boost": ("継続騎乗の呼吸", "継続騎乗で能力アップ(MAX5回分)", True),
         "front_style_boost": ("前受け巧者", "逃げ、先行馬に騎乗時、能力アップ", True),
@@ -274,7 +274,7 @@ def _ensure_npc_skill_catalog() -> None:
         "odds_15_boost": ("中穴一撃", "単勝オッズ15倍以上で能力アップ", True),
         "jockey_change_boost": ("乗り替わり勝負", "前走と違う騎手の時(乗り替わり)に能力アップ", True),
         "short_horse_long_debuff_cut": ("延長カバー", "距離上限が〜1500の馬に騎乗時、適正+100m以上のレースでのデバフ軽減", True),
-        "lone_nige_boost": ("単騎逃げ", "逃げ馬が一頭のみの時、能力大アップ", True),
+        "lone_nige_boost": ("単騎一発", "逃げ馬が一頭のみの時、能力大アップ", True),
         "gate_1_2_boost": ("最内・2枠巧者", "1枠・2枠の時に能力アップ", True),
         "age_2_boost": ("2歳戦巧者", "2歳戦に騎乗で能力アップ", True),
         "dist_800_1500_boost": ("短距離巧者", "800〜1500までのレースに騎乗時、能力アップ", True),
@@ -290,6 +290,284 @@ def _ensure_npc_skill_catalog() -> None:
                     SKILL_CATALOG[code] = {"name": name, "desc": desc, "is_plus": is_plus}
             else:
                 SKILL_CATALOG[code] = {"name": name, "desc": desc, "is_plus": is_plus}
+import random
+from typing import Any, List, Optional, Tuple
+
+SIGNATURE_GACHA_COST = 100_000_000  # 1回1億円：固有スキルガチャ
+TRAIT_GACHA_COST = 30_000_000      # 1回3,000万円：特殊能力ガチャ（自騎手限定）
+
+# 3,000万円ガチャ・騎手作成時初期付与・消去対象の特殊能力定義
+SPECIAL_TRAIT_SPECS: dict[str, tuple[str, str, bool]] = {
+    "mare_plus": ("牝馬◯", "牝馬騎乗で能力アップ", True),
+    "mare_minus": ("牝馬×", "牝馬騎乗で能力ダウン", False),
+    "power_arm": ("剛腕", "逃げ、先行脚質で能力アップ", True),
+    "windmill_whip": ("風車ムチ", "差し、追込脚質で能力アップ", True),
+    "rating_plus": ("折り合い◯", "折り合いが上手く、最後の伸びが良くなりやすい", True),
+    "rating_minus": ("折り合い×", "折り合いが苦手で、最後の伸びを欠くことがある", False),
+    "low_power": ("パワー不足", "逃げ、先行脚質の時、能力ダウン", False),
+    "missed_surge": ("差し損ね", "差し、追込脚質の時、能力ダウン", False),
+    "open_race_plus": ("平場◯", "重賞以外で能力アップ", True),
+    "sonoda_plus": ("園田◯", "園田が得意で能力アップ", True),
+    "sonoda_minus": ("園田×", "園田が苦手で能力大ダウン", False),
+    "himeji_plus": ("姫路◯", "姫路が得意で能力アップ", True),
+    "himeji_minus": ("姫路×", "姫路が苦手で能力大ダウン", False),
+    "age3_plus": ("3歳戦◯", "3歳戦で能力アップ", True),
+    "age3_minus": ("3歳戦×", "3歳戦で能力ダウン", False),
+    "older_plus": ("古馬戦◯", "4歳以上のレースで能力アップ", True),
+    "older_minus": ("古馬戦×", "4歳以上のレースで能力ダウン", False),
+    "gate_plus": ("ゲート◯", "好スタートを切りやすい", True),
+    "gate_minus": ("ゲート×", "出遅れやすい", False),
+    "outer_gate_plus": ("外枠◯", "5〜8枠の時に能力アップ", True),
+    "outer_gate_minus": ("外枠×", "5〜8枠の時に能力ダウン", False),
+}
+
+OPPOSITE_TRAITS: dict[str, str] = {
+    "mare_plus": "mare_minus",
+    "mare_minus": "mare_plus",
+    "rating_plus": "rating_minus",
+    "rating_minus": "rating_plus",
+    "sonoda_plus": "sonoda_minus",
+    "sonoda_minus": "sonoda_plus",
+    "himeji_plus": "himeji_minus",
+    "himeji_minus": "himeji_plus",
+    "age3_plus": "age3_minus",
+    "age3_minus": "age3_plus",
+    "older_plus": "older_minus",
+    "older_minus": "older_plus",
+    "gate_plus": "gate_minus",
+    "gate_minus": "gate_plus",
+    "outer_gate_plus": "outer_gate_minus",
+    "outer_gate_minus": "outer_gate_plus",
+}
+
+
+def _spec_fields(spec: Any) -> tuple[str, str, bool]:
+    """SkillSpec または dict のどちらでも (name, desc, is_plus) を取り出す"""
+    if isinstance(spec, dict):
+        return str(spec.get("name", "")), str(spec.get("desc", "")), bool(spec.get("is_plus", True))
+    return (
+        str(getattr(spec, "name", "")),
+        str(getattr(spec, "desc", "")),
+        bool(getattr(spec, "is_plus", True)),
+    )
+
+
+def _ensure_special_trait_catalog() -> None:
+    """特殊能力を SKILL_CATALOG に登録する"""
+    if "SKILL_CATALOG" not in globals() or not isinstance(SKILL_CATALOG, dict):
+        return
+    for code, (name, desc, is_plus) in SPECIAL_TRAIT_SPECS.items():
+        if code not in SKILL_CATALOG:
+            if "SkillSpec" in globals():
+                try:
+                    SKILL_CATALOG[code] = SkillSpec(code=code, name=name, desc=desc, is_plus=is_plus)
+                    continue
+                except TypeError:
+                    pass
+            SKILL_CATALOG[code] = {"name": name, "desc": desc, "is_plus": is_plus}
+
+
+def is_owned_jockey(owner: Any, jockey: Any) -> bool:
+    """3,000万円特殊能力ガチャの対象となる「自分の騎手」かどうかを判定"""
+    if not owner or not jockey:
+        return False
+    if getattr(jockey, "is_npc", False):
+        return False
+    custom_j = getattr(owner, "custom_jockey", None)
+    if custom_j is jockey or getattr(custom_j, "id", None) == getattr(jockey, "id", None):
+        return True
+    j_owner_id = getattr(jockey, "owner_id", None)
+    o_id = getattr(owner, "owner_id", None)
+    return j_owner_id is not None and o_id is not None and j_owner_id == o_id
+
+
+def roll_initial_special_traits(count: int = 2) -> List[str]:
+    """騎手作成時に初期特殊能力（良性・マイナス）を付与する"""
+    _ensure_special_trait_catalog()
+    all_codes = list(SPECIAL_TRAIT_SPECS.keys())
+    neg_codes = [c for c, (_, _, is_plus) in SPECIAL_TRAIT_SPECS.items() if not is_plus]
+    pos_codes = [c for c, (_, _, is_plus) in SPECIAL_TRAIT_SPECS.items() if is_plus]
+
+    picked: List[str] = []
+    if count >= 2 and neg_codes and random.random() < 0.75:
+        picked.append(random.choice(neg_codes))
+
+    pool = [c for c in (pos_codes + neg_codes) if c not in picked]
+    random.shuffle(pool)
+    while len(picked) < count and pool:
+        code = pool.pop()
+        opp = OPPOSITE_TRAITS.get(code)
+        if opp and opp in picked:
+            continue
+        picked.append(code)
+    return picked[:count] if all_codes else []
+
+
+def roll_signature_skill_gacha(jockey: Any) -> Tuple[Optional[str], str]:
+    """1回1億円：NPC騎手由来の固有スキルガチャ"""
+    if "_ensure_npc_skill_catalog" in globals() and callable(_ensure_npc_skill_catalog):
+        _ensure_npc_skill_catalog()
+
+    catalog = globals().get("SKILL_CATALOG", {})
+    npc_codes = list(globals().get("extra_specs", {}).keys())
+    if not npc_codes and isinstance(catalog, dict):
+        npc_codes = [
+            code for code, spec in catalog.items()
+            if code not in SPECIAL_TRAIT_SPECS and _spec_fields(spec)[2]
+        ]
+
+    current_skills = list(getattr(jockey, "skills", []) or [])
+    candidates = [c for c in npc_codes if c in catalog and c not in current_skills]
+    if not candidates:
+        return None, f"{jockey.name} は獲得可能な固有スキルをすでにすべて習得済みです。"
+
+    picked_code = random.choice(candidates)
+    current_skills.append(picked_code)
+    jockey.skills = current_skills
+    setattr(jockey, "signature_skill", picked_code)
+
+    if "refresh_jockey_skill_desc" in globals() and callable(refresh_jockey_skill_desc):
+        refresh_jockey_skill_desc(jockey)
+
+    name, desc, _ = _spec_fields(catalog[picked_code])
+    return picked_code, f"【固有スキルガチャ（1億円）】{jockey.name} が「{name}」を習得！（{desc}）"
+
+
+def roll_special_trait_gacha(jockey: Any) -> Tuple[Optional[str], str]:
+    """1回3,000万円（自騎手限定）：特殊能力の付与・反対能力の克服・マイナス消去"""
+    _ensure_special_trait_catalog()
+    catalog = globals().get("SKILL_CATALOG", {})
+    current_skills = list(getattr(jockey, "skills", []) or [])
+
+    # マイナス能力を持っている場合、一定確率で消去（＋良性能力へ入れ替え）
+    held_neg = [
+        c for c in current_skills
+        if c in SPECIAL_TRAIT_SPECS and not SPECIAL_TRAIT_SPECS[c][2]
+    ]
+    if held_neg and random.random() < 0.55:
+        removed_code = random.choice(held_neg)
+        current_skills.remove(removed_code)
+        rem_name, _, _ = _spec_fields(catalog.get(removed_code, SPECIAL_TRAIT_SPECS[removed_code]))
+
+        pos_candidates = [
+            c for c, (_, _, is_plus) in SPECIAL_TRAIT_SPECS.items()
+            if is_plus and c not in current_skills
+        ]
+        if pos_candidates and random.random() < 0.65:
+            added_code = random.choice(pos_candidates)
+            current_skills.append(added_code)
+            jockey.skills = current_skills
+            if "refresh_jockey_skill_desc" in globals() and callable(refresh_jockey_skill_desc):
+                refresh_jockey_skill_desc(jockey)
+            add_name, add_desc, _ = _spec_fields(catalog.get(added_code, SPECIAL_TRAIT_SPECS[added_code]))
+            return (
+                added_code,
+                f"【特殊能力ガチャ（3,000万円）】{jockey.name} の「{rem_name}」を消去し、「{add_name}」を習得！（{add_desc}）",
+            )
+
+        jockey.skills = current_skills
+        if "refresh_jockey_skill_desc" in globals() and callable(refresh_jockey_skill_desc):
+            refresh_jockey_skill_desc(jockey)
+        return removed_code, f"【特殊能力ガチャ（3,000万円）】{jockey.name} のマイナス能力「{rem_name}」を消去しました！"
+
+    # 通常抽選
+    candidates = [c for c in SPECIAL_TRAIT_SPECS.keys() if c not in current_skills]
+    if not candidates:
+        return None, f"{jockey.name} は獲得可能な特殊能力をすでにすべて習得済みです。"
+
+    picked_code = random.choice(candidates)
+    opp_code = OPPOSITE_TRAITS.get(picked_code)
+    if opp_code and opp_code in current_skills:
+        current_skills.remove(opp_code)
+        current_skills.append(picked_code)
+        jockey.skills = current_skills
+        if "refresh_jockey_skill_desc" in globals() and callable(refresh_jockey_skill_desc):
+            refresh_jockey_skill_desc(jockey)
+        old_name, _, _ = _spec_fields(catalog.get(opp_code, SPECIAL_TRAIT_SPECS[opp_code]))
+        new_name, new_desc, _ = _spec_fields(catalog.get(picked_code, SPECIAL_TRAIT_SPECS[picked_code]))
+        return (
+            picked_code,
+            f"【特殊能力ガチャ（3,000万円）】{jockey.name} の「{old_name}」が「{new_name}」に変化！（{new_desc}）",
+        )
+
+    current_skills.append(picked_code)
+    jockey.skills = current_skills
+    if "refresh_jockey_skill_desc" in globals() and callable(refresh_jockey_skill_desc):
+        refresh_jockey_skill_desc(jockey)
+    name, desc, is_plus = _spec_fields(catalog.get(picked_code, SPECIAL_TRAIT_SPECS[picked_code]))
+    kind = "特殊能力" if is_plus else "マイナス能力"
+    return picked_code, f"【特殊能力ガチャ（3,000万円）】{jockey.name} に{kind}「{name}」が付きました！（{desc}）"
+
+
+def clear_negative_trait_in_training(jockey: Any, chance: float = 0.5) -> Optional[str]:
+    """訓練時にマイナス特殊能力を消去する処理"""
+    if not jockey:
+        return None
+    _ensure_special_trait_catalog()
+    catalog = globals().get("SKILL_CATALOG", {})
+    current_skills = list(getattr(jockey, "skills", []) or [])
+    held_neg = [
+        c for c in current_skills
+        if c in SPECIAL_TRAIT_SPECS and not SPECIAL_TRAIT_SPECS[c][2]
+    ]
+    if not held_neg:
+        return None
+    if random.random() < chance:
+        removed_code = random.choice(held_neg)
+        current_skills.remove(removed_code)
+        jockey.skills = current_skills
+        if "refresh_jockey_skill_desc" in globals() and callable(refresh_jockey_skill_desc):
+            refresh_jockey_skill_desc(jockey)
+        rem_name, _, _ = _spec_fields(catalog.get(removed_code, SPECIAL_TRAIT_SPECS[removed_code]))
+        return f"訓練の成果で {jockey.name} のマイナス能力「{rem_name}」が消えました！"
+    return None
+
+
+@app.route("/skill_gacha", methods=["POST"])
+def skill_gacha_route():
+    WORLD.sync_time()
+    owner = current_owner()
+    if owner is None:
+        return redirect(url_for("login_route"))
+
+    jockey_id = (request.form.get("jockey_id") or "").strip()
+    gacha_mode = (request.form.get("gacha_mode") or "trait").strip()
+    jockey = WORLD.find_jockey(owner, jockey_id)
+
+    if not jockey:
+        owner.messages.append("対象の騎手が見つかりませんでした。")
+        return redirect(url_for("index"))
+
+    # 1回1億円：固有スキルガチャ
+    if gacha_mode in ("signature", "sig", "100m", "plus"):
+        cost = SIGNATURE_GACHA_COST
+        if owner.funds < cost:
+            owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+            return redirect(url_for("index"))
+
+        owner.funds -= cost
+        picked, msg = roll_signature_skill_gacha(jockey)
+        if picked is None:
+            owner.funds += cost
+        owner.messages.append(msg)
+        return redirect(url_for("index"))
+
+    # 1回3,000万円：特殊能力ガチャ（自分の騎手限定）
+    if not is_owned_jockey(owner, jockey):
+        owner.messages.append("3,000万円の特殊能力ガチャは自分の騎手限定です。")
+        return redirect(url_for("index"))
+
+    cost = TRAIT_GACHA_COST
+    if owner.funds < cost:
+        owner.messages.append(f"資金が不足しています（必要額：{cost:,}円）。")
+        return redirect(url_for("index"))
+
+    owner.funds -= cost
+    picked, msg = roll_special_trait_gacha(jockey)
+    if picked is None:
+        owner.funds += cost
+    owner.messages.append(msg)
+    return redirect(url_for("index"))
 
 
 def roll_skill_gacha(
