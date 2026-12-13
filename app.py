@@ -441,6 +441,37 @@ from types import SimpleNamespace
 def logout_route():
     session.pop("owner_id", None)
     return redirect(url_for("login_route"))
+import random
+
+SPECIAL_TRAIT_POOL = [
+    # 良性スキル
+    "牝馬◯", "剛腕", "風車ムチ", "折り合い◯", "平場◯",
+    "園田◯", "姫路◯", "3歳戦◯", "古馬戦◯", "ゲート◯", "外枠◯",
+    # マイナス特殊能力（ガチャや訓練で消去可能）
+    "牝馬×", "折り合い×", "パワー不足", "差し損ね",
+    "園田×", "姫路×", "3歳戦×", "古馬戦×", "ゲート×", "外枠×",
+]
+
+NEGATIVE_TRAITS = {
+    "牝馬×", "折り合い×", "パワー不足", "差し損ね",
+    "園田×", "姫路×", "3歳戦×", "古馬戦×", "ゲート×", "外枠×",
+}
+
+
+def roll_initial_traits(count: int = 2) -> list[str]:
+    # マイナス能力を1つは混ぜつつ、良性・マイナスから重複なしで抽選
+    neg_pool = list(NEGATIVE_TRAITS)
+    pos_pool = [t for t in SPECIAL_TRAIT_POOL if t not in NEGATIVE_TRAITS]
+
+    picked: list[str] = []
+    if count >= 2 and neg_pool and random.random() < 0.75:
+        picked.append(random.choice(neg_pool))
+
+    combined = [t for t in (pos_pool + neg_pool) if t not in picked]
+    random.shuffle(combined)
+    while len(picked) < count and combined:
+        picked.append(combined.pop())
+    return picked
 
 @app.route("/jockeys/create", methods=["POST"])
 def create_jockey_route():
@@ -489,6 +520,20 @@ def create_jockey_route():
         oikomi=stat_map["oikomi"],
         skill_desc=skill_text,
     )
+    initial_traits = roll_initial_traits(count=random.randint(1, 3))
+    existing_traits = list(getattr(new_jockey, "traits", []) or [])
+    for tr in initial_traits:
+        if tr not in existing_traits:
+            existing_traits.append(tr)
+    setattr(new_jockey, "traits", existing_traits)
+
+    owner.custom_jockey = new_jockey
+    setattr(owner, "custom_jockey_created", True)
+    traits_label = "、".join(existing_traits) if existing_traits else "なし"
+    owner.messages.append(
+        f"1人目の騎手「{jockey_name}」を作成しました（{skill_text}／初期特殊能力：{traits_label}）。"
+    )
+    return redirect(url_for("index"))
 
     owner.custom_jockey = new_jockey
     setattr(owner, "custom_jockey_created", True)
