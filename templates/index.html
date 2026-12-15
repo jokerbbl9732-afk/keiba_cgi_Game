@@ -379,15 +379,28 @@
 
     <h3>今週（{{ state.clock.label() }}）の登録状況</h3>
 {% set has_this = namespace(flag=false) %}
+{% set cur_owner = owner if owner is defined and owner else (state.owner if state is defined and state.owner is defined else none) %}
+{% set my_horses = state.horses if state is defined and state.horses is defined else [] %}
 {% for r_no, r_list in this_week_entries.items() %}
   {% for ent in r_list %}
     {% set has_this.flag = true %}
     {% set h_obj = ent.horse if ent.horse is defined else ent %}
-    {% set h_oid = h_obj.owner_id if h_obj is defined and h_obj.owner_id is defined else (h_obj['owner_id'] if h_obj is mapping and 'owner_id' in h_obj else '') %}
-    {% set o_oid = owner.owner_id if owner and owner.owner_id is defined else (owner.id if owner and owner.id is defined else '') %}
+    {% set h_id = h_obj.id if h_obj is defined and h_obj.id is defined else (h_obj['id'] if h_obj is mapping and 'id' in h_obj else '') %}
+    {% set h_oid = h_obj.owner_id if h_obj is defined and h_obj.owner_id is defined else (h_obj['owner_id'] if h_obj is mapping and 'owner_id' in h_obj else (ent.owner_id if ent.owner_id is defined else '')) %}
+    {% set o_oid = cur_owner.owner_id if cur_owner and cur_owner.owner_id is defined else (cur_owner.id if cur_owner and cur_owner.id is defined else '') %}
+    {% set is_mine = namespace(val=false) %}
+    {% if o_oid != '' and (h_oid|string == o_oid|string) %}
+      {% set is_mine.val = true %}
+    {% endif %}
+    {% for mh in my_horses %}
+      {% set mh_id = mh.id if mh.id is defined else (mh['id'] if mh is mapping and 'id' in mh else '') %}
+      {% if mh_id != '' and (mh_id|string == h_id|string) %}
+        {% set is_mine.val = true %}
+      {% endif %}
+    {% endfor %}
     <div class="reg-item">
       <span>第{{ r_no }}R：<strong>{{ h_obj.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-      {% if owner and o_oid != '' and (h_oid|string == o_oid|string) %}
+      {% if is_mine.val %}
         <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
           <input type="hidden" name="target_week" value="{{ cur_week }}" />
           <input type="hidden" name="race_no" value="{{ r_no }}" />
@@ -408,11 +421,22 @@
   {% for ent in r_list %}
     {% set has_next.flag = true %}
     {% set h_obj = ent.horse if ent.horse is defined else ent %}
-    {% set h_oid = h_obj.owner_id if h_obj is defined and h_obj.owner_id is defined else (h_obj['owner_id'] if h_obj is mapping and 'owner_id' in h_obj else '') %}
-    {% set o_oid = owner.owner_id if owner and owner.owner_id is defined else (owner.id if owner and owner.id is defined else '') %}
+    {% set h_id = h_obj.id if h_obj is defined and h_obj.id is defined else (h_obj['id'] if h_obj is mapping and 'id' in h_obj else '') %}
+    {% set h_oid = h_obj.owner_id if h_obj is defined and h_obj.owner_id is defined else (h_obj['owner_id'] if h_obj is mapping and 'owner_id' in h_obj else (ent.owner_id if ent.owner_id is defined else '')) %}
+    {% set o_oid = cur_owner.owner_id if cur_owner and cur_owner.owner_id is defined else (cur_owner.id if cur_owner and cur_owner.id is defined else '') %}
+    {% set is_mine = namespace(val=false) %}
+    {% if o_oid != '' and (h_oid|string == o_oid|string) %}
+      {% set is_mine.val = true %}
+    {% endif %}
+    {% for mh in my_horses %}
+      {% set mh_id = mh.id if mh.id is defined else (mh['id'] if mh is mapping and 'id' in mh else '') %}
+      {% if mh_id != '' and (mh_id|string == h_id|string) %}
+        {% set is_mine.val = true %}
+      {% endif %}
+    {% endfor %}
     <div class="reg-item">
       <span>第{{ r_no }}R：<strong>{{ h_obj.name }}</strong>（騎手：{{ ent.jockey.name }} / 作戦：{{ ent.chosen_style }}）</span>
-      {% if owner and o_oid != '' and (h_oid|string == o_oid|string) %}
+      {% if is_mine.val %}
         <form action="{{ url_for('cancel_registration_route') }}" method="post" style="display:inline;">
           <input type="hidden" name="target_week" value="{{ next_week_total }}" />
           <input type="hidden" name="race_no" value="{{ r_no }}" />
