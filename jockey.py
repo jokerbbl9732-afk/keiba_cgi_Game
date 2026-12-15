@@ -554,6 +554,183 @@ class RaceEffect:
     effective_style: Optional[str] = None
     triggered_skills: List[str] = field(default_factory=list)
 
+from typing import Any, Dict, Optional
+
+
+def _get_attr_or_key(obj: Any, *names: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    for name in names:
+        if isinstance(obj, dict) and name in obj and obj[name] is not None:
+            return obj[name]
+        val = getattr(obj, name, None)
+        if val is not None:
+            return val
+    return default
+
+
+def _is_mare(horse: Any) -> bool:
+    sex = str(_get_attr_or_key(horse, "sex", "gender", default="")).strip().lower()
+    return any(k in sex for k in ("牝", "メス", "めす", "mare", "fill", "female", "f"))
+
+
+def _style_group(style_text: str) -> str:
+    """脚質・作戦文字列を 'front'（逃げ・先行）か 'back'（差し・追込）に分類"""
+    s = (style_text or "").strip()
+    if any(k in s for k in ("追込", "追")):
+        return "back"
+    if any(k in s for k in ("差し", "差", "まく", "まくり")):
+        return "back"
+    if any(k in s for k in ("逃げ", "逃", "大逃")):
+        return "front"
+    if any(k in s for k in ("先行", "先", "好位", "前")):
+        return "front"
+    return "other"
+
+
+def _is_flat_race(race: Any) -> bool:
+    """平場（重賞以外）かどうかを判定"""
+    is_stakes = _get_attr_or_key(race, "is_stakes", "is_graded", "is_重賞", default=None)
+    if is_stakes is not None:
+        return not bool(is_stakes)
+    grade = str(_get_attr_or_key(race, "grade", "race_grade", "category", "race_type", default="")).upper()
+    if any(g in grade for g in ("G1", "G2", "G3", "Jpn1", "Jpn2", "Jpn3", "重賞", "S1", "S2", "S3")):
+        return False
+    title = str(_get_attr_or_key(race, "name", "title", "race_name", default=""))
+    return not any(w in title for w in ("重賞", "記念", "大賞", "杯", "ステークス", "S"))
+
+
+def apply_special_traits_to_race_effect(
+    effect: Any,
+    jockey: Any,
+    horse: Any,
+    race: Any = None,
+    chosen_style: str = "",
+    gate_no: Optional[int] = None,
+) -> Any:
+    """騎手の特殊能力を RaceEffect（または辞書）に反映する"""
+    skills = list(_get_attr_or_key(jockey, "skills", default=[]) or [])
+    if not skills:
+        return effect
+
+    style_str = (
+        chosen_style
+        or _get_attr_or_key(horse, "chosen_style", "running_style", "style", default="")
+    )
+    style_grp = _style_group(style_str)
+
+    is_mare = _is_mare(horse)
+    age = _get_attr_or_key(horse, "age", default=None)
+    try:
+        age_int = int(age) if age is not None else None
+    except (TypeError, ValueError):
+        age_int = None
+
+    course_str = str(
+        _get_attr_or_key(race, "course", "venue", "track", "course_name", "name", default="")
+        or _get_attr_or_key(horse, "course", "venue", default="")
+    )
+    gate_val = gate_no if gate_no is not None else _get_attr_or_key(horse, "gate", "post", "frame", "wakuban", default=None)
+    try:
+        gate_int = int(gate_val) if gate_val is not None else None
+    except (TypeError, ValueError):
+        gate_int = None
+
+    def _add_score(mult: float, label: str) -> None:
+        if isinstance(effect, dict):
+            effect["score_mult"] = float(effect.get("score_mult", 1.0)) * mult
+            effect.setdefault("triggered_skills", []).append(label)
+        else:
+            effect.score_mult = float(getattr(effect, "score_mult", 1.0)) * mult
+            if hasattr(effect, "triggered_skills") and isinstance(effect.triggered_skills, list):
+                effect.triggered_skills.append(label)
+
+    def _add_stamina(mult: float, label: str) -> None:
+        if isinstance(effect, dict):
+            effect["stamina_mult"] = float(effect.get("stamina_mult", 1.0)) * mult
+            effect.setdefault("triggered_skills", []).append(label)
+        else:
+            effect.stamina_mult = float(getattr(effect, "stamina_mult", 1.0)) * mult
+            if hasattr(effect, "triggered_skills") and isinstance(effect.triggered_skills, list):
+                effect.triggered_skills.append(label)
+
+    def _set_poor_run(label: str) -> None:
+        if isinstance(effect, dict):
+            effect["force_poor_run"] = True
+            effect.setdefault("triggered_skills", []).append(label)
+        else:
+            setattr(effect, "force_poor_run", True)
+            if hasattr(effect, "triggered_skills") and isinstance(effect.triggered_skills, list):
+                effect.triggered_skills.append(label)
+
+    # 1. 牝馬◯ / ×
+    if "mare_plus" in skills and is_mare:
+        _add_score(1.08, "牝馬◯")
+    if "mare_minus" in skills and is_mare:
+        _add_score(0.92, "牝馬×")
+
+    # 2. 剛腕（逃げ・先行でアップ）/ パワー不足（逃げ・先行でダウン）
+    if "power_arm" in skills and style_grp == "front":
+        _add_score(1.07, "剛腕")
+    if "low_power" in skills and style_grp == "front":
+        _add_score(0.90, "パワー不足")
+
+    # 3. 風車ムチ（差し・追込でアップ）/ 差し損ね（差し・追込でダウン）
+    if "windmill_whip" in skills and style_grp == "back":
+        _add_score(1.07, "風車ムチ")
+    if "missed_surge" in skills and style_grp == "back":
+        _add_score(0.90, "差し損ね")
+
+    # 4. 折り合い◯ / ×
+    if "rating_plus" in skills:
+        _add_score(1.05, "折り合い◯")
+        _add_stamina(0.93, "折り合い◯(省エネ)")
+    if "rating_minus" in skills:
+        _add_score(0.96, "折り合い×")
+        _add_stamina(1.15, "折り合い×(力み)")
+
+    # 5. 平場◯
+    if "open_race_plus" in skills and race is not None and _is_flat_race(race):
+        _add_score(1.03, "平場◯")
+
+    # 6. 園田◯ / ×、姫路◯ / ×
+    if "sonoda_plus" in skills and "園田" in course_str:
+        _add_score(1.05, "園田◯")
+    if "sonoda_minus" in skills and "園田" in course_str:
+        _add_score(0.85, "園田×")
+    if "himeji_plus" in skills and "姫路" in course_str:
+        _add_score(1.05, "姫路◯")
+    if "himeji_minus" in skills and "姫路" in course_str:
+        _add_score(0.85, "姫路×")
+
+    # 7. 3歳戦◯ / ×、古馬戦◯ / ×（4歳以上）
+    if age_int is not None:
+        if "age3_plus" in skills and age_int == 3:
+            _add_score(1.04, "3歳戦◯")
+        if "age3_minus" in skills and age_int == 3:
+            _add_score(0.96, "3歳戦×")
+        if "older_plus" in skills and age_int >= 4:
+            _add_score(1.04, "古馬戦◯")
+        if "older_minus" in skills and age_int >= 4:
+            _add_score(0.96, "古馬戦×")
+
+    # 8. ゲート◯ / ×
+    if "gate_plus" in skills:
+        _add_score(1.02, "ゲート◯")
+    if "gate_minus" in skills:
+        _add_score(0.97, "ゲート×")
+        if gate_int is not None and gate_int >= 6 and age_int == 3:
+            _set_poor_run("ゲート×(出遅れ)")
+
+    # 9. 外枠◯ / ×（5〜8枠）
+    if gate_int is not None and 5 <= gate_int <= 8:
+        if "outer_gate_plus" in skills:
+            _add_score(1.04, "外枠◯")
+        if "outer_gate_minus" in skills:
+            _add_score(0.96, "外枠×")
+
+    return effect
+
 
 def _shift_style_forward(style: str) -> str:
     order = ["追込", "差し", "先行", "逃げ"]
