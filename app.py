@@ -458,8 +458,28 @@ NEGATIVE_TRAITS = {
 }
 
 
+OPPOSITE_INITIAL_TRAITS: dict[str, str] = {
+    "牝馬◯": "牝馬×",
+    "牝馬×": "牝馬◯",
+    "折り合い◯": "折り合い×",
+    "折り合い×": "折り合い◯",
+    "園田◯": "園田×",
+    "園田×": "園田◯",
+    "姫路◯": "姫路×",
+    "姫路×": "姫路◯",
+    "3歳戦◯": "3歳戦×",
+    "3歳戦×": "3歳戦◯",
+    "古馬戦◯": "古馬戦×",
+    "古馬戦×": "古馬戦◯",
+    "ゲート◯": "ゲート×",
+    "ゲート×": "ゲート◯",
+    "外枠◯": "外枠×",
+    "外枠×": "外枠◯",
+}
+
+
 def roll_initial_traits(count: int = 2) -> list[str]:
-    # マイナス能力を1つは混ぜつつ、良性・マイナスから重複なしで抽選
+    # マイナス能力を1つは混ぜつつ、良性・マイナスから反対特性の重複なしで抽選
     neg_pool = list(NEGATIVE_TRAITS)
     pos_pool = [t for t in SPECIAL_TRAIT_POOL if t not in NEGATIVE_TRAITS]
 
@@ -470,8 +490,13 @@ def roll_initial_traits(count: int = 2) -> list[str]:
     combined = [t for t in (pos_pool + neg_pool) if t not in picked]
     random.shuffle(combined)
     while len(picked) < count and combined:
-        picked.append(combined.pop())
+        cand = combined.pop()
+        opp = OPPOSITE_INITIAL_TRAITS.get(cand)
+        if opp and opp in picked:
+            continue
+        picked.append(cand)
     return picked
+
 
 @app.route("/jockeys/create", methods=["POST"])
 def create_jockey_route():
