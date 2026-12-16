@@ -339,6 +339,18 @@ OPPOSITE_TRAITS: dict[str, str] = {
     "outer_gate_plus": "outer_gate_minus",
     "outer_gate_minus": "outer_gate_plus",
 }
+def _sanitize_opposite_traits(skills: List[str]) -> List[str]:
+    """反対特性（◯ と ×）が重複しないように整理する"""
+    result: List[str] = []
+    for code in skills:
+        if code in result:
+            continue
+        opp = OPPOSITE_TRAITS.get(code)
+        if opp and opp in result:
+            # すでに反対側が入っている場合はスキップ（先に抽選された方を優先）
+            continue
+        result.append(code)
+    return result
 
 
 def _spec_fields(spec: Any) -> tuple[str, str, bool]:
